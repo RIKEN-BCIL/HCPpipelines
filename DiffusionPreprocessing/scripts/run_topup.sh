@@ -4,7 +4,15 @@ source "${HCPPIPEDIR}/global/scripts/debug.shlib" "$@" # Debugging functions; al
 echo -e "\n START: run_topup"
 
 workingdir=$1
-topup_config_file=$2
+topup_config_file=$2     # 'rule' (or empty): derived from the acquisition by topup_scale.sh; else a config file
+# topup through topup_scale.sh: 'rule' derives the configuration from acqparams.txt (readout time)
+# and the image header (voxel size), finest lambda = 5.710e-5*t_RO^2*s_PE^4 (Hayashi et al.);
+# a config file is passed to topup unchanged. Either way the run is logged and checked for folding.
+if [[ "$topup_config_file" == "" || "${topup_config_file,,}" == rule ]] ; then
+	TopupScaleConfig=()
+else
+	TopupScaleConfig=(--config="$topup_config_file")
+fi
 # Optional 3rd arg: SPECIES (defaults to Human; matches PreFreeSurfer/FreeSurfer convention)
 SPECIES=${3:-Human}
 
@@ -33,7 +41,7 @@ esac
 
 if [ "${SpeciesLabel}" = "0" ]; then
 	# Human pathway
-	${FSLDIR}/bin/topup --imain=${workingdir}/Pos_Neg_b0 --datain=${workingdir}/acqparams.txt --config=${topup_config_file} --out=${workingdir}/topup_Pos_Neg_b0 -v --fout=${workingdir}/topup_Pos_Neg_b0_field.nii.gz
+	"${HCPPIPEDIR}"/global/scripts/topup_scale.sh "${TopupScaleConfig[@]}" --imain=${workingdir}/Pos_Neg_b0 --datain=${workingdir}/acqparams.txt --out=${workingdir}/topup_Pos_Neg_b0 -v --fout=${workingdir}/topup_Pos_Neg_b0_field.nii.gz
 
 	dimt=$(${FSLDIR}/bin/fslval ${workingdir}/Pos_b0 dim4)
 	dimt=$((${dimt} + 1))
@@ -72,13 +80,13 @@ else
 	echo "SpeciesLabel: ${SpeciesLabel}"
 
 	echo " Running topup"
-	${FSLDIR}/bin/topup --nthr=6 --imain=${workingdir}/Pos_Neg_b0 --datain=${workingdir}/acqparams.txt --config=${topup_config_file} --out=${workingdir}/topup_Pos_Neg_b0 -v --fout=${workingdir}/topup_Pos_Neg_b0_field.nii.gz --iout=${workingdir}/topup_Pos_Neg_b0
+	"${HCPPIPEDIR}"/global/scripts/topup_scale.sh "${TopupScaleConfig[@]}" --nthr=6 --imain=${workingdir}/Pos_Neg_b0 --datain=${workingdir}/acqparams.txt --out=${workingdir}/topup_Pos_Neg_b0 -v --fout=${workingdir}/topup_Pos_Neg_b0_field.nii.gz --iout=${workingdir}/topup_Pos_Neg_b0
 	${FSLDIR}/bin/fslmaths ${workingdir}/topup_Pos_Neg_b0_field.nii.gz -mul 6.283 ${workingdir}/TopupField
 	$CARET7DIR/wb_command -volume-gradient ${workingdir}/TopupField.nii.gz ${workingdir}/TopupField_grad.nii.gz -vectors ${workingdir}/TopupField_gradvectors.nii.gz
 
 	if [ $($FSLDIR/bin/imtest ${workingdir}/Pos_Neg_NoZero_b0.nii.gz) = 1 ] ; then # No T2w registration
 		echo " Running topup with no phase zero"
-		${FSLDIR}/bin/topup --nthr=6 --imain=${workingdir}/Pos_Neg_NoZero_b0 --datain=${workingdir}/acqparams_NoZero.txt --config=${topup_config_file} --out=${workingdir}/topup_Pos_Neg_NoZero_b0 -v --fout=${workingdir}/topup_Pos_Neg_NoZero_b0_field.nii.gz --iout=${workingdir}/topup_Pos_Neg_NoZero_b0
+		"${HCPPIPEDIR}"/global/scripts/topup_scale.sh "${TopupScaleConfig[@]}" --nthr=6 --imain=${workingdir}/Pos_Neg_NoZero_b0 --datain=${workingdir}/acqparams_NoZero.txt --out=${workingdir}/topup_Pos_Neg_NoZero_b0 -v --fout=${workingdir}/topup_Pos_Neg_NoZero_b0_field.nii.gz --iout=${workingdir}/topup_Pos_Neg_NoZero_b0
 		${FSLDIR}/bin/fslmaths ${workingdir}/topup_Pos_Neg_NoZero_b0_field.nii.gz -mul 6.283 ${workingdir}/TopupField_NoZero
 		$CARET7DIR/wb_command -volume-gradient ${workingdir}/TopupField_NoZero.nii.gz ${workingdir}/TopupField_NoZero_grad.nii.gz -vectors ${workingdir}/TopupField_NoZero_gradvectors.nii.gz
 	fi

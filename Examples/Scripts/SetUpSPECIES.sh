@@ -51,7 +51,7 @@ if [[ "$SPECIES" == *Human* ]] ; then
     bettop2center="86"           # Distance between top of FOV and center of brain
 
     FNIRTConfig=${FSLDIR}/etc/flirtsch/T1_2_MNI152_2mm.cnf #FNIRT 2mm T1w Config
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0.cnf" #Config for topup or "NONE" if not used
+    TopupConfig="rule" #topup config: "rule" derives it from the acquisition (topup_scale.sh), or a config file, or "NONE" if not used
     BiasFieldSmoothingSigma="5.0"
     T1wTemplate="${HCPPIPEDIR_Templates}/MNI152_T1_${StrucRes}mm.nii.gz"  
     T1wTemplateBrain="${HCPPIPEDIR_Templates}/MNI152_T1_${StrucRes}mm_brain.nii.gz" 
@@ -101,7 +101,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
     bettop2center="60"           # Distance between top of FOV and center of brain
 
     FNIRTConfig=${FSLDIR}/etc/flirtsch/T1_2_MNI152_2mm.cnf #FNIRT 2mm T1w Config  High resolution warping, optimized regularization
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0.cnf" #Config for topup or "NONE" if not used
+    TopupConfig="rule" #topup config: "rule" derives it from the acquisition (topup_scale.sh), or a config file, or "NONE" if not used
     BiasFieldSmoothingSigma="4.0"
     T1wTemplate="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_${StrucRes}mm.nii.gz"  
     T1wTemplateBrain="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_${StrucRes}mm_brain.nii.gz" 
@@ -144,7 +144,7 @@ elif [[ "$SPECIES" == *Macaque* ]] ; then
     BrainSize="60"               # BrainSize in mm, distance bewteen top of FOV and bottom of brain
 
     FNIRTConfig="${HCPPIPEDIR_Config}/T1_2_NHP_NNP_Macaque_1mm.cnf" #FNIRT 2mm T1w Config  High resolution warping, optimized regularization
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0_macaque_fMRI.cnf" #Config for topup or "NONE" if not used
+    TopupConfig="rule" #topup config: "rule" derives it from the acquisition (topup_scale.sh), or a config file, or "NONE" if not used
     BiasFieldSmoothingSigma="3.5"
 
     is_valid_macaque_species=0
@@ -305,7 +305,7 @@ elif [[ "$SPECIES" = Marmoset ]] ; then
     bettop2center="12"           # distance in mm from the top of FOV to the center of brain in robustroi
 
     FNIRTConfig="${HCPPIPEDIR_Config}/T1_2_NHP_NNP_Marmoset_0.4mm.cnf" #FNIRT 2mm T1w Config
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0_marmoset_fMRI.cnf" #Config for topup or "NONE" if not used
+    TopupConfig="rule" #topup config: "rule" derives it from the acquisition (topup_scale.sh), or a config file, or "NONE" if not used
     BiasFieldSmoothingSigma="1.5" 
     BrainTemplate="MarmosetRIKEN25"
     #BrainTemplate="MarmosetRIKEN20"
@@ -360,7 +360,7 @@ elif [[ "$SPECIES" = NightMonkey ]] ; then #NightMokey added by Takuya Hayashi, 
     bettop2center="16"           # Distance between top of FOV and center of brain
 
     FNIRTConfig="${HCPPIPEDIR_Config}/T1_2_NHP_NNP_Marmoset_0.4mm.cnf" #FNIRT 2mm T1w Config
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0_marmoset_fMRI.cnf" #Config for topup or "NONE" if not used
+    TopupConfig="rule" #topup config: "rule" derives it from the acquisition (topup_scale.sh), or a config file, or "NONE" if not used
     BiasFieldSmoothingSigma="2.5"
     BrainTemplate="NightMonkey9"
     T1wTemplate="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_restore_${StrucRes}mm.nii.gz"

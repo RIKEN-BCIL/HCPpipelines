@@ -120,7 +120,7 @@ opts_AddOptional '--SEPhaseNeg' 'SpinEchoPhaseEncodeNegative' 'number' "'negativ
 
 opts_AddOptional '--SEPhasePos' 'SpinEchoPhaseEncodePositive' 'number' "'positive' polarity SE-EPI image"
 
-opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "topup config file"
+opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged"
 
 opts_AddOptional '--sessionfolder' 'SessionFolder' 'path' "session processing folder"
 
@@ -227,7 +227,7 @@ HCPPIPEDIR_fMRIVol="$HCPPIPEDIR"/fMRIVolume/scripts
 
 if [[ "$TopupConfig" == "" ]]
 then
-    TopupConfig="$HCPPIPEDIR"/global/config/b02b0.cnf
+    TopupConfig=rule
 fi
 
 ################################################### OUTPUT FILES #####################################################

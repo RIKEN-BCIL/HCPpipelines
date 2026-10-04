@@ -274,7 +274,7 @@ esac
 #defaults that depend on env variables
 if [[ "$TopupConfig" == "" ]]
 then
-    TopupConfig="${HCPPIPEDIR_Config}/b02b0.cnf"
+    TopupConfig=rule
 fi
 
 IsLongitudinal=$(opts_StringToBool "$IsLongitudinal")

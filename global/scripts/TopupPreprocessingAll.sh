@@ -51,7 +51,7 @@ opts_AddOptional '--ofmap' 'DistortionCorrectionFieldOutput' 'image' "output sca
 
 opts_AddOptional '--ojacobian' 'JacobianOutput' 'image' "output Jacobian image (of the TOPUP warp field)"
 
-opts_AddOptional '--topupconfig' 'TopupConfig' 'path' "topup config file"
+opts_AddOptional '--topupconfig' 'TopupConfig' 'path' "topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged" "rule"
 
 opts_AddOptional '--usejacobian' 'UseJacobian' 'true or false' "Whether to apply the jacobian of the gradient non-linearity distortion correction.  Irrelevant if --gdcoeffs=NONE (Has nothing to do with the jacobian of the TOPUP warp field)"
 
@@ -499,7 +499,19 @@ ${FSLDIR}/bin/fslmaths ${InputTopup} -abs -add 1 -mas ${WD}/Mask -dilM -dilM -di
 # RUN TOPUP
 # Needs FSL (version 5.0.6 or later)
 # Note: All the jacobian stuff from here onward is related to the TOPUP warp field
-${FSLDIR}/bin/topup --imain=${InputTopup} --datain=$txtfname --config=${TopupConfig} --out=${WD}/Coefficents --iout=${WD}/Magnitudes --fout=${WD}/TopupField --dfout=${WD}/WarpField --rbmout=${WD}/MotionMatrix --jacout=${WD}/Jacobian -v 
+# topup through topup_scale.sh: with --topupconfig=rule (the default) the configuration is derived
+# from the acquisition (acqp readout time, header voxel size); a config file is used unchanged.
+# Either way topup_scale.sh logs the configuration and checks the result for folding
+# (${WD}/Coefficents.topup_scale_log).
+if [[ "$TopupConfig" == "" || "${TopupConfig,,}" == rule ]] ; then
+    TopupScaleConfig=()
+else
+    TopupScaleConfig=(--config="$TopupConfig")
+fi
+"${HCPPIPEDIR_Global}"/topup_scale.sh "${TopupScaleConfig[@]}" --imain=${InputTopup} --datain=$txtfname --out=${WD}/Coefficents --iout=${WD}/Magnitudes --fout=${WD}/TopupField --dfout=${WD}/WarpField --rbmout=${WD}/MotionMatrix --jacout=${WD}/Jacobian -v
+if [[ $(${FSLDIR}/bin/imtest ${WD}/Coefficents_fieldcoef) != 1 ]] ; then
+    log_Err_Abort "topup_scale.sh did not produce ${WD}/Coefficents_fieldcoef (see ${WD}/Coefficents.topup_scale_log)"
+fi
 
 #Remove Z slice padding if needed
 if [ ! $(($numslice % 2)) -eq "0" ] ; then
