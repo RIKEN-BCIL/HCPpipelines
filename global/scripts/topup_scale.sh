@@ -11,7 +11,7 @@
 # the minimum Jacobian (folding check) and lambda*BE are printed.
 #
 # Author:   Takuya Hayashi, RIKEN Brain Connectomics Imaging Laboratory, Kobe
-# Citation: Hayashi et al., [year], Neuron. "Readout time and voxel size, not
+# Citation: Hayashi et al. (in preparation). "Readout time and voxel size, not
 #           brain scale, determine EPI distortion correction"
 # License:  [license to be chosen]
 # Requires: FSL (topup, fslval, fslmaths, fslstats, fslcpgeom), python3
