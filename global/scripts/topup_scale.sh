@@ -346,7 +346,7 @@ if [[ -n "$FOLD" ]]; then
     echo "  folding check: min Jacobian = ${FOLD}   (inside a 25th-centile threshold"
     echo "                 on --imain, which is the brain only if --imain is brain-extracted)"
     awk -v v="$FOLD" 'BEGIN {
-        if (v <= 0)        print "    The warp reverses the voxel order along PE somewhere in that mask. If\n             --imain was not brain-extracted this is most likely outside the brain.\n             Check it on a real brain mask:\n                 topup_stretch.sh --in=<out> --mask=<brain mask>"
+        if (v <= 0)        print "    The warp reverses the voxel order along PE somewhere in that mask. If\n             --imain was not brain-extracted this is most likely outside the brain.\n             Check it on a real brain mask:\n                 topup_qc.sh --in=<out> --mask=<brain mask>"
         else if (v < 0.05) print "    positive but very small; one more decade of --lambda would leave margin."
         else               print "    no folding, and none outside the brain either."
     }'
