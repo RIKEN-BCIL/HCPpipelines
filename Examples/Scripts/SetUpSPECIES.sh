@@ -88,6 +88,7 @@ if [[ "$SPECIES" == *Human* ]] ; then
     
 elif [[ "$SPECIES" == *Chimp* ]] ; then
 
+    BrainTemplate="ChimpYerkes29"   # was missing: without it all NHP_NNP/${BrainTemplate}/... paths collapse to NHP_NNP//... and PostFS cp fails
     BrainScaleFactor="1.25"
     CorticalScaleFactor="2"
     FuncWMProjAbs="1"            # fMRI wm-proj-abs for FreeSurferBBR-based EPI-to-T1w registration
@@ -123,6 +124,8 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
     ReferenceMyelinMaps="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/standard_mesh_atlases/ChimpYerkes29.MyelinMap_BC.164k_fs_LR.dscalar.nii"
     LowResMeshes="32@20" #Needs to match what is in PostFreeSurfer
     GrayordinatesResolution="1.6" #should be either 1 (7T) or 2 (3T) for human.
+    FlatMapRootName="ChimpYerkes29"   # chimp flatmap (ChimpYerkes29.?.flat.*k_fs_LR.surf.gii); cp is guarded, so harmless until the flatmap exists
+    MSMSulcConf="MSMSulcStrainFinalconf"   # same as Human (PostFS default); must be set, an empty value is passed through as --msmsulc-conf=
 
     # FS BBR in DiffusionPreprocPipeline
     FSBBRDIFF=TRUE
