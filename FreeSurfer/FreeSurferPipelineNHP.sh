@@ -160,6 +160,8 @@ opts_AddOptional '--runmode' 'RunMode' 'Default|FSinit|FSbrainseg|FSsurfinit|FSh
 
 opts_AddMandatory '--scale-factor' 'ScaleFactor' 'number' "Brain scale factor for NHP processing (recommended value is BrainScaleFactor in SetUpSPECIES.sh).  Controls volume rescaling for FreeSurfer and some derived parameters in SetUpFSNHP.sh."
 
+opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "Enable high-myelin white-surface correction (FS7 '-hires native' only).  Value is the HighMyelinFactor passed to recon-all.v7.hiresNHP (-high-myelin), between 0 (border closer to white) and 1 (closer to cortical gm); HCP human default is 0.3.  In heavily myelinated cortex the low GM/WM contrast lets the white surface overshoot outward; this lowers the border value inside the species ?h.high-myelin.label (--alt-border-low) to pull it back.  The label directory is taken from HighMyelinLabelDir in SetUpFSNHP.sh (species label on the fsaverage ico7 frame, mapped to the subject via ?h.sphere.reg).  'NONE' (default) disables it.  Has no effect under FS6/conf2hiresNHP (which has no high-myelin support)." "NONE"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -257,7 +259,7 @@ configure_custom_tools()
     local which_conf2hires
     local which_longmc
 
-    which_recon_all=$(which recon-all.v6.hiresNHP || true)
+    which_recon_all=$(which ${RECONALL_NHP:-recon-all.v6.hiresNHP} || true)
     which_conf2hires=$(which conf2hiresNHP || true)
     which_longmc=$(which longmc || true)
 
@@ -314,12 +316,26 @@ show_tool_versions()
 # Validate version of FreeSurfer in use
 validate_freesurfer_version
 
-if [[ $(( ${freesurfer_primary_version} )) -ne 6 ]]; then
-    # e.g. 7.y.z, 8.y.z
-    log_Err_Abort "Only FreeSurfer version 6 is currently supported for NHP processing. Detected version: ${freesurfer_version}"
+if [[ $(( ${freesurfer_primary_version} )) -lt 6 ]]; then
+    log_Err_Abort "FreeSurfer 6 or newer is required for NHP processing. Detected version: ${freesurfer_version}"
 fi
+# Select the NHP custom recon-all matching the FreeSurfer major version (v6, or v7+ port) - TH
+# FreeSurfer 7+ adopts the native hires surface workflow: recon-all is run with -hires
+# (orig.mgz conformed to the minimum voxel size, i.e. NO downsampling to 1mm) and the
+# surfaces are placed directly on the hires volume by mris_place_surface. This REPLACES the
+# FS6 -conf2hires/conf2hiresNHP paradigm (which ran recon-all at 1mm conform and then
+# re-placed surfaces on the hires input). -hires and -conf2hires are mutually exclusive.
+# This mirrors the standard HCP FreeSurferPipeline.sh FS6->FS7 switch. - TH
+if [[ ${freesurfer_primary_version} -eq 6 ]]; then
+    RECONALL_NHP=recon-all.v6.hiresNHP
+    HIRES_NATIVE=0
+else
+    RECONALL_NHP=recon-all.v7.hiresNHP   # FS7+ experimental NHP port
+    HIRES_NATIVE=1
+fi
+log_Msg "NHP recon-all binary: ${RECONALL_NHP} (FreeSurfer ${freesurfer_version}); HIRES_NATIVE=${HIRES_NATIVE}"
 
-# Configure the use of FreeSurfer v6 custom tools
+# Configure the use of FreeSurfer custom tools
 configure_custom_tools
 
 # Show tool versions
@@ -396,7 +412,11 @@ make_t2w_hires_nifti_file()
     t2w_output_file="T2w_hires.nii.gz"
 
     if [ ! -e "${t2w_input_file}" ]; then
-        log_Err_Abort "Expected t2w_input_file: ${t2w_input_file} DOES NOT EXIST"
+        # Not fatal: e.g. a T1-pial run (-noT2pial/-noFLAIRpial) does not run the T2/FLAIR
+        # normalization, so the hires T2/FLAIR QC volume cannot be made. Skip it gracefully.
+        log_Warn "${t2w_input_file} not found (T2/FLAIR pial disabled?); skipping ${t2w_output_file}"
+        popd
+        return 0
     fi
 
     if [ ! -e "${target_volume}" ]; then
@@ -441,7 +461,11 @@ make_t1wxt2w_qc_file()
     fi
 
     if [ ! -e "${t2w_input_file}" ]; then
-        log_Err_Abort "Expected t2w_input_file: ${t2w_input_file} DOES NOT EXIST"
+        # Not fatal: skip the T1wXT2w QC when the hires T2/FLAIR QC volume was not produced
+        # (e.g. a T1-pial run with -noT2pial/-noFLAIRpial).
+        log_Warn "${t2w_input_file} not found; skipping ${output_file}"
+        popd
+        return 0
     fi
 
     fslmaths_cmd="fslmaths"
@@ -518,7 +542,7 @@ else
 
 fi
 
-recon_all_cmd=(recon-all.v6.hiresNHP -subjid "$SubjectID" -sd "$SubjectDIR")
+recon_all_cmd=(${RECONALL_NHP:-recon-all.v6.hiresNHP} -subjid "$SubjectID" -sd "$SubjectDIR")
 if [ ! -z "${recon_all_seed}" ] ; then
 	extra_reconall_args+=(-norandomness -rng-seed "$recon_all_seed")
 fi
@@ -528,9 +552,35 @@ fi
 # The -conf2hires flag should come after the ${extra_reconall_args} string, since it needs
 # to have the "final say" over a couple settings within recon-all
 #-conf2hires is more of a step than a setting, can't just include it in all calls
+# FS7+ (HIRES_NATIVE): use -hires (a setting that applies to every recon-all stage, incl. the
+# initial conform of orig.mgz) and do NOT use -conf2hires; the two are mutually exclusive and
+# the native hires pial is created with -pial/-T2pial in the fifth stage below. For FS6 keep
+# the legacy -conf2hires step. - TH
 conf2hiresflag=""
-if ((conf2hires)); then
+pialflag=""
+if ((HIRES_NATIVE)); then
+	recon_all_cmd+=(-hires)
+	conf2hires=0            # mutually exclusive with -hires; disable the conf2hiresNHP step
+	pialflag="-pial"        # FS7 native pial placement (DoPialSurfs); refined by -T2pial
+elif ((conf2hires)); then
 	conf2hiresflag="-conf2hires"
+fi
+
+# High-myelin white-surface correction (FS7/HIRES_NATIVE only). In heavily myelinated cortex the
+# reduced GM/WM contrast lets the white surface overshoot outward; -high-myelin lowers the border
+# value inside ?h.high-myelin.label (--alt-border-low) to pull it back. The label is the species
+# one (HighMyelinLabelDir from SetUpFSNHP, on the fsaverage ico7 frame), mapped to the subject via
+# ?h.sphere.reg. Added to the base recon_all_cmd so recon-all picks it up at the white stage.
+if [[ -n "${HighMyelin}" && "${HighMyelin}" != "NONE" ]]; then
+	if ((HIRES_NATIVE)); then
+		recon_all_cmd+=(-high-myelin "$HighMyelin")
+		if [[ -n "${HighMyelinLabelDir:-}" ]]; then
+			recon_all_cmd+=(-high-myelin-label-dir "$HighMyelinLabelDir")
+		fi
+		log_Msg "High-myelin correction enabled: factor=${HighMyelin} label-dir=${HighMyelinLabelDir:-<human fsaverage>}"
+	else
+		log_Warn "--high-myelin is only supported with FS7 '-hires native' (HIRES_NATIVE); ignoring (FS6 conf2hiresNHP has no high-myelin support)."
+	fi
 fi
 
 # expert options for recon-all
@@ -662,11 +712,18 @@ if [ "$RunMode" -lt 2 ] ; then
 	# If for some other reason the -T2pial flag needs to be excluded from recon-all,
 	# this can be accomplished using --extra-reconall-arg=-noT2pial
 	if [[ "${T2wImage}" != "" ]] ; then
+		# NOTE: In FreeSurfer 7, the '-T2'/'-FLAIR' input flag itself auto-enables
+		# DoT2pial/DoFLAIRpial (unlike FS6), which would make recon-all run the
+		# "Refine Pial Surfs w/ T2/FLAIR" step during this init run - before
+		# brainmask.mgz/surfaces exist - and abort in bbregister. Here we only want
+		# to IMPORT/conform the T2/FLAIR; the pial refinement is deferred to the
+		# dedicated 5th recon-all stage below, so explicitly suppress it here with
+		# -noT2pial/-noFLAIRpial (accepted by both v6 and v7 recon-all).
 		if ((flair || t1wdivflair)) ; then
-			recon_all_initrun+=(-FLAIR "$(remove_ext "$T2wImage")_scaled.nii.gz")
+			recon_all_initrun+=(-FLAIR "$(remove_ext "$T2wImage")_scaled.nii.gz" -noFLAIRpial)
 			T2Type=FLAIR
 		else
-			recon_all_initrun+=(-T2 "$(remove_ext "$T2wImage")_scaled.nii.gz")
+			recon_all_initrun+=(-T2 "$(remove_ext "$T2wImage")_scaled.nii.gz" -noT2pial)
 			T2Type=T2
 		fi
 		rm -f "$SubjectDIR"/"$SubjectID"/mri/transforms/"$T2Type"raw.lta # remove this otherwise conf2hires will not update this - TH
@@ -809,8 +866,17 @@ if [ "$RunMode" -lt 4 ]; then
 	fi
 
 	log_Msg "...fourth recon-all steps with edited filled.mgz"
+	# FS7 splits FS6's single '-white' (mris_make_surfaces) into separate directives:
+	# -autodetgwstats (gray/white intensity stats) -> -white-preaparc (creates ?h.white.preaparc)
+	# -> -cortex-label (creates ?h.cortex.label). These MUST precede -smooth2 (which reads
+	# ?h.white.preaparc) and the final -white (which reads white.preaparc + cortex.label + aparc).
+	# recon-all runs blocks in script order regardless of flag order, so we just add them here. - TH
+	white_preaparc_flags=()
+	if ((HIRES_NATIVE)); then
+		white_preaparc_flags=(-autodetgwstats -white-preaparc -cortex-label)
+	fi
     #don't quote $FILL, we don't want to pass an empty string
-	"${recon_all_cmd[@]}" $FILL -tessellate -smooth1 -inflate1 -qsphere -fix -white -smooth2 -inflate2 -curvHK -sphere -surfreg -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${extra_reconall_args[@]}"
+	"${recon_all_cmd[@]}" $FILL -tessellate -smooth1 -inflate1 -qsphere -fix ${white_preaparc_flags[@]+"${white_preaparc_flags[@]}"} -white -smooth2 -inflate2 -curvHK -sphere -surfreg -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${extra_reconall_args[@]}"
 fi
 
 if [ "$RunMode" -lt 5 ]; then
@@ -870,9 +936,9 @@ if [ "$RunMode" -lt 5 ]; then
 	fi
 
 	if [ $(echo "$ScaleFactor < 6" | bc) = 1 ] ; then  # brain is larger than the rat
-		log_Msg "...fifth recon-all steps for hires white and pial using conf2hires"
-		#don't quote $recon_all_pial or $conf2hiresflag, we don't want to pass an empty string
-		"${recon_all_cmd[@]}" -cortribbon ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
+		log_Msg "...fifth recon-all steps for hires white and pial (FS6: conf2hires; FS7: -hires native -pial)"
+		#don't quote $pialflag/$recon_all_pial/$conf2hiresflag, we don't want to pass an empty string
+		"${recon_all_cmd[@]}" -cortribbon ${pialflag} ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
 		log_Msg "...rescale volume and surface to native space"
 		cmd=("$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$SubjectDIR" "$SubjectID" "$SubjectDIR"/xfms/real2fs.world.mat "$T1wImage" "$T2wImage" "$T2Type" "$ScaleSuffix")
 		echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
@@ -880,8 +946,8 @@ if [ "$RunMode" -lt 5 ]; then
 		log_Msg "...rescale volume and surface to native space"
 		cmd=("$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$SubjectDIR" "$SubjectID" "$SubjectDIR"/xfms/real2fs.world.mat "$T1wImage" "$T2wImage" "$T2Type" "$ScaleSuffix")
 		echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
-		log_Msg "...fifth recon-all steps for hires white and pial using conf2hires"
-		"${recon_all_cmd[@]}" -cortribbon ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
+		log_Msg "...fifth recon-all steps for hires white and pial (FS6: conf2hires; FS7: -hires native -pial)"
+		"${recon_all_cmd[@]}" -cortribbon ${pialflag} ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
 	fi
 
 	# ----------------------------------------------------------------------

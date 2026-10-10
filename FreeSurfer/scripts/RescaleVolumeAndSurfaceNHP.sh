@@ -110,21 +110,49 @@ cp ${RescaleVolumeTransform}.mat  ${scaledmridir}/transforms/
 if [ "$T2wImage" != NONE ] ; then
 	$CARET7DIR/wb_command -convert-affine -from-world ${ScaleVolumeTransformRoot}.world.mat -to-flirt ${ScaleVolumeTransformRoot}.mat ${mridir}/orig/rawavg.nii.gz ${scaledmridir}/orig/001.nii.gz
 	lta_convert --infsl ${ScaleVolumeTransformRoot}.mat --outlta ${ScaleVolumeTransformRoot}.lta --src ${mridir}/orig/${t2_or_flair}raw.mgz --trg ${scaledmridir}/orig/${t2_or_flair}raw.mgz
+
+	# The hires T2/FLAIR intensity volumes produced in the scaled FS subject have different
+	# names/spaces between FS6 and FS7:
+	#   FS6 (-conf2hires): rawavg.${T2}.prenorm.mgz / rawavg.${T2}.norm.mgz   (rawavg space)
+	#   FS7 (-hires native): ${T2}.prenorm.mgz / ${T2}.norm.mgz               (orig space)
+	# Detect whichever exists; both get rescaled to native as rawavg.${T2}.*.mgz below. - TH
+	if [ -e ${scaledmridir}/rawavg.${t2_or_flair}.prenorm.mgz ] ; then
+		t2prenorm_src=rawavg.${t2_or_flair}.prenorm.mgz
+		t2norm_src=rawavg.${t2_or_flair}.norm.mgz
+	else
+		t2prenorm_src=${t2_or_flair}.prenorm.mgz
+		t2norm_src=${t2_or_flair}.norm.mgz
+	fi
 fi
 
 # ----------------------------------------------------------------------
 log_Msg "Rescaling volumes"
 # ----------------------------------------------------------------------
 # Rescaling voxel size (note that data is not virtually resampled). Thus resampling type (e.g. trilinear vs nearest) is irrelevant.
+# NOTE: the T2/FLAIR prenorm/norm volumes are rescaled explicitly below (their source name
+# differs from the rawavg.* destination under FS7), so they are NOT listed in volsf here. - TH
 if ((freesurfer_primary_version >= 6)) && [[ $(echo "$ScaleFactor < 6" | bc) == 1 ]] ; then  # brain is larger than the rat
-	volsf="brain.finalsurfs.mgz rawavg.${t2_or_flair}.prenorm.mgz rawavg.${t2_or_flair}.norm.mgz "
+	volsf="brain.finalsurfs.mgz "
 	volsu="aseg.presurf.mgz aseg.auto.mgz filled.mgz wm.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
 	if [ "$T2wImage" != NONE ] ; then
-		mri_concatenate_lta ${ScaleVolumeTransformRoot}.lta ${scaledmridir}/transforms/${t2_or_flair}raw.rawavg.lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta
-		mri_concatenate_lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta ${RescaleVolumeTransform}.lta ${mridir}/transforms/${t2_or_flair}raw.lta
+		# Build the native-space ${T2}raw.lta (recorded transform; not used downstream for QC).
+		# FS6 provided ${T2}raw.rawavg.lta; FS7 provides ${T2}raw.lta (T2raw->scaled orig).
+		# Guard existence so a missing file never segfaults mri_concatenate_lta and blocks rescale.
+		if [ -e ${scaledmridir}/transforms/${t2_or_flair}raw.rawavg.lta ] ; then
+			mri_concatenate_lta ${ScaleVolumeTransformRoot}.lta ${scaledmridir}/transforms/${t2_or_flair}raw.rawavg.lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta
+			mri_concatenate_lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta ${RescaleVolumeTransform}.lta ${mridir}/transforms/${t2_or_flair}raw.lta
+		elif [ -e ${scaledmridir}/transforms/${t2_or_flair}raw.lta ] ; then
+			# FS7: prepend ScaleVolumeTransformRoot.lta (native T2raw->scaled T2raw) like the FS6
+			# branch above, otherwise a residual 1/ScaleFactor (e.g. 0.5) scale leaks into
+			# T2wtoT1w.mat and shrinks T2w_restore. - TH
+			mri_concatenate_lta ${ScaleVolumeTransformRoot}.lta ${scaledmridir}/transforms/${t2_or_flair}raw.lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta
+			mri_concatenate_lta ${scaledmridir}/transforms/real2fs2${t2_or_flair}raw.lta ${RescaleVolumeTransform}.lta ${mridir}/transforms/${t2_or_flair}raw.lta
+		else
+			log_Msg "NOTE: no ${t2_or_flair}raw(.rawavg).lta in scaled dir; skipping native ${t2_or_flair}raw.lta"
+		fi
 	fi
-else   
-	volsf="brain.finalsurfs.mgz rawavg.${t2_or_flair}.prenorm.mgz rawavg.${t2_or_flair}.norm.mgz"
+else
+	volsf="brain.finalsurfs.mgz "
 	volsu="wm.asegedit.mgz filled.mgz wm.mgz aseg.presurf.mgz aseg.auto.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
 fi
 
@@ -141,6 +169,18 @@ for vol in $volsu ; do
 		mri_convert -odt uchar -at "${RescaleVolumeTransform}.xfm" -rl ${mridir}/orig.mgz ${scaledmridir}/${vol} ${mridir}/${vol}
 	fi
 done
+
+# Rescale the hires T2/FLAIR intensity volumes to native space. The source name (detected
+# above) may differ from the rawavg.* destination name that downstream QC expects under FS7.
+if [ "$T2wImage" != NONE ] ; then
+	for pair in "${t2prenorm_src}:rawavg.${t2_or_flair}.prenorm.mgz" "${t2norm_src}:rawavg.${t2_or_flair}.norm.mgz" ; do
+		src="${pair%%:*}" ; dst="${pair##*:}"
+		if [ -e ${scaledmridir}/${src} ] ; then
+			log_Msg " ${src} -> ${dst}"
+			mri_convert -at "${RescaleVolumeTransform}.xfm" -rl ${mridir}/orig.mgz ${scaledmridir}/${src} ${mridir}/${dst}
+		fi
+	done
+fi
 
 cp ${mridir}/aseg.auto.mgz ${mridir}/aseg.mgz
 cp ${mridir}/aseg.auto.mgz ${mridir}/wmparc.mgz

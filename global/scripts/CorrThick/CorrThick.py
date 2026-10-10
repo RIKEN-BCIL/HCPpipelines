@@ -6,6 +6,7 @@ Created on Tue Aug 20 14:44:13 2024
 @author: brainmappers
 """
 import sys
+import os
 
 subjects_dir=str(sys.argv[1])
 subject=str(sys.argv[2])
@@ -15,6 +16,11 @@ surface=str(sys.argv[5])
 number=float(sys.argv[6])
 iteration=str(sys.argv[7])
 smooth=str(sys.argv[8])
+
+# wb.py writes all intermediates into MNINonLinear/Native/CorrThick but never creates it;
+# os.system(wb_command ...) ignores the write failure, so the next nib.load() crashes with
+# "No such file" (this is why thickness-regression=NEW silently failed). Create it up front.
+os.makedirs(os.path.join(subjects_dir, subject, 'MNINonLinear', 'Native', 'CorrThick'), exist_ok=True)
 
 import neighbor_info
 import curvature

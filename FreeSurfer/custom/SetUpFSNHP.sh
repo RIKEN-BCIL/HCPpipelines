@@ -70,6 +70,11 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
   GCAdir="${HCPPIPEDIR_Templates}/NHP_NNP/ChimpYerkes29"
   GCA="RB_all_2008-03-26.gca"
   AvgCurvTif="average.curvature.filled.buckner40.tif"
+  # high-myelin white-surface correction: species ?h.high-myelin.label on fsaverage ico7 frame
+  # (built from ChimpYerkes29 group SmoothedMyelinMap_BC, manually refined). Consumed by
+  # recon-all.v7.hiresNHP -high-myelin via -high-myelin-label-dir; mapped to subject native
+  # through ?h.sphere.reg. Kept in the repo's global/templates tree (HCPPIPEDIR-relative).
+  HighMyelinLabelDir="${HCPPIPEDIR}/global/templates/NHP_NNP/ChimpYerkes29/fsaverage"
 
 elif [[ "$SPECIES" == *Macaque* ]] ; then                            # tuned by TH and AU
 
