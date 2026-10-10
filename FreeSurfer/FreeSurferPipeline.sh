@@ -790,6 +790,17 @@ fi
 
 popd
 
+# symlink the rawavg surfaces to the deformed names when they are missing
+# this is required if conf2hires is not used
+surfdir=${SessionDIR}/${SessionID}/surf
+for name in lh.white lh.pial rh.white rh.pial; do
+    defname="${name}".deformed
+    if [ ! -e "${surfdir}/${defname}" ] && [ -e "${surfdir}/${name}" ]; then
+        log_Msg "Creating symlink: ${surfdir}/${defname} -> ${name}"
+        ln -s "${name}" "${surfdir}/${defname}"
+    fi
+done
+
 # ----------------------------------------------------------------------
 log_Msg "Generating QC file"
 # ----------------------------------------------------------------------
