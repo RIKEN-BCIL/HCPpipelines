@@ -47,7 +47,8 @@ else
 	qc_command+=(-o "${workingdir}/QC")
 	qc_command+=(-f "${workingdir}/topup/topup_Pos_Neg_b0_field.nii.gz")
 	qc_command+=(-v)
-	"${qc_command[@]}"
+	# QC only: a failure (e.g. eddy_quad with slice-to-volume or NHP data) must not stop the pipeline
+	"${qc_command[@]}" || log_Warn "eddy_quad failed; continuing without ${workingdir}/QC"
 fi
 
 #Prepare for next eddy Release

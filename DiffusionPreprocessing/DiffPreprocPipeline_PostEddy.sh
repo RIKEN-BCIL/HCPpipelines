@@ -150,6 +150,10 @@ opts_AddOptional '--specieslabel' 'SpeciesLabel' 'number' "Species label for NHP
 
 opts_AddOptional '--wmprojabs' 'DiffWMProjAbs' 'number' "White matter projection absolute depth. Defaults to 2" "2"
 
+opts_AddOptional '--fsbbrdiff' 'FSBBRDIFF' 'TRUE or NONE' "NHP: refine the diffusion to T1w registration with FreeSurfer bbregister (TRUE) or use the FSL BBR result (NONE)" "TRUE"
+
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "NHP: brain size relative to human (SetUpSPECIES.sh), used to scale the image headers for the b0 to T1w FLIRT registration (flirt_scale.sh)" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -261,7 +265,8 @@ ${runcmd} ${HCPPIPEDIR_dMRI}/DiffusionToStructural.sh \
 	--t1w-cross2long-xfm="$T1wCross2LongXfm" \
 	--species="${SPECIES}" \
 	--wmprojabs="${DiffWMProjAbs}" \
-	--fsbbrdiff="TRUE"
+	--fsbbrdiff="${FSBBRDIFF}" \
+	--brainscalefactor="${BrainScaleFactor}"
 
 to_location="${outdirT1w}/eddylogs"
 from_directory="${outdir}/eddy"

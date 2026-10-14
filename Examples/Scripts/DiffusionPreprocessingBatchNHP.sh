@@ -3,29 +3,48 @@
 Usage () {
     echo "$(basename $0) --StudyFolder=<path> --Subject=<id> --Species=<species> [options]"
     echo ""
-    echo "Required Options:"
+    echo "Options:"
     echo "  --StudyFolder: Path to the study folder containing subject data"
-    echo "  --Subject: Subject identifier (space-separated list allowed)"
-    echo "  --Species: Species type (Human, Chimp, RhesusMacaque, MacaqueMac30BS,"
-    echo "             CynoMacaque, SnowMacaque, Marmoset, NightMonkey)"
+    echo "  --Subject: Subject identifier (multiple subjects can be separated by space or @)"
+    echo "  --Species: Species type (Human, Chimp, MacaqueMac30BS, MacaqueCyno, MacaqueRhesus, MacaqueSnow, NightMonkey, Marmoset)"
+    echo "             (--species is also accepted)"
+    echo "  --StrucRes: Structural resolution in mm (--StructRes is also accepted; only used to set up species variables)"
+    echo "  --RunMode: Default (or 0): PreEddy, Eddy and PostEddy; Eddy (or 1): from eddy; PostEddy (or 2): PostEddy only"
+    echo "  --json: BIDS json of the DWI with SliceTiming, for eddy slice-to-volume motion correction"
+    echo "          (default: <first positive DWI>.json if it exists; NONE to disable)"
+    echo "  --lsr: least-squares resampling of the Pos/Neg pairs in eddy (--resamp=lsr)"
+    echo "  --EnvironmentScript: pipeline environment script (default: see user-editable section)"
+    echo "  --dry-run: print the pipeline commands without running them"
+    echo "  --runlocal: run on this machine with the output captured to files"
+    echo "  --inline: run on this machine with the output to stdout/stderr (e.g. inside a job submitted by a wrapper)"
     echo ""
-    echo "Optional Options:"
-    echo "  --runlocal: Run locally instead of queuing (default queue configured below)"
+    echo "Scan settings are read per subject from <StudyFolder>/<Subject>/RawData/hcppipe_conf.txt:"
+    echo "  DmrilistPositive, DmrilistNegative  DWI files under RawData (space or @ separated, EMPTY for a missing pair)"
+    echo "  EchoSpacing                         effective echo spacing in msec"
+    echo "  PEdir                               1 for LR/RL, 2 for AP/PA"
+    echo "  Gradient or GradientDistortionCoeffs gradient coefficient name (\${GradientDistortionCoeffsDIR}/coeff_<name>.grad) or file"
+    echo "  DmriTruePatientPosition, DmriScannerPatientPosition (default HFS)"
+    echo "(DiffPosData, DiffNegData, DiffEchoSpacingSec, DiffPEdir, DiffTruePatientPosition, DiffScannerPatientPosition,"
+    echo " DiffTopupConfig, DiffResamp, UseDWIPhaseZero and ExtraEddyArgs are also accepted)"
     echo ""
     exit 1
 }
 
 # ==== User-editable section ====
-# Edit these variables before running
 StudyFolder="${HOME}/projects/Pipelines_ExampleData"
 Subjlist="nhp_session1 nhp_session2"
-SPECIES="RhesusMacaque" # "Human", "Chimp", "MacaqueMac30BS", "CynoMacaque", "RhesusMacaque", "SnowMacaque", "Marmoset" or "NightMonkey"
+SPECIES="MacaqueRhesus" # "Human", "Chimp", "MacaqueMac30BS", "MacaqueCyno", "MacaqueRhesus", "MacaqueSnow", "Marmoset" or "NightMonkey"
 EnvironmentScript="${HOME}/projects/HCPpipelines/Examples/Scripts/SetUpHCPPipeline.sh" #Pipeline environment script
+StructRes="0.5"
+RunMode="Default"
+JSON=""
+Resamp=""
+DryRun="FALSE"
+RunLocal="FALSE"
+RunInline="FALSE"
 
-# Parse command line arguments
 get_batch_options() {
     local arguments=("$@")
-    command_line_specified_run_local="FALSE"
 
     local index=0
     local numArgs=${#arguments[@]}
@@ -37,19 +56,36 @@ get_batch_options() {
         case ${argument} in
             --StudyFolder=*)
                 StudyFolder=${argument#*=}
-                index=$(( index + 1 ))
                 ;;
             --Subject=*)
                 Subjlist=${argument#*=}
-                index=$(( index + 1 ))
                 ;;
-            --Species=*)
+            --Species=*|--species=*)
                 SPECIES=${argument#*=}
-                index=$(( index + 1 ))
+                ;;
+            --StrucRes=*|--StructRes=*)
+                StructRes=${argument#*=}
+                ;;
+            --RunMode=*|--runmode=*)
+                RunMode=${argument#*=}
+                ;;
+            --json=*)
+                JSON=${argument#*=}
+                ;;
+            --lsr)
+                Resamp="lsr"
+                ;;
+            --EnvironmentScript=*)
+                EnvironmentScript=${argument#*=}
+                ;;
+            --dry-run)
+                DryRun="TRUE"
                 ;;
             --runlocal)
-                command_line_specified_run_local="TRUE"
-                index=$(( index + 1 ))
+                RunLocal="TRUE"
+                ;;
+            --inline)
+                RunInline="TRUE"
                 ;;
             *)
                 echo ""
@@ -58,6 +94,7 @@ get_batch_options() {
                 Usage
                 ;;
         esac
+        index=$(( index + 1 ))
     done
 }
 
@@ -70,6 +107,24 @@ if [ -z "$StudyFolder" ] || [ -z "$Subjlist" ] || [ -z "$SPECIES" ]; then
 fi
 
 echo "$(basename $0) $@"
+echo "host: $(hostname)"
+
+# GPU assignment on the BCIL SGE cluster: the cuda.q prolog writes the assigned GPU to an environment file.
+# This must be checked before QUEUE is reset below ($QUEUE is set by SGE inside a job).
+if [[ "${QUEUE%@*}" == "cuda.q" ]]; then
+    ENV_FILE="/tmp/sge_gpu_env_$(hostname)_${JOB_ID}"
+    if [[ -f "$ENV_FILE" ]]; then
+        source "$ENV_FILE"
+        if [[ -z "${CUDA_VISIBLE_DEVICES:-}" ]]; then
+            echo "FATAL: $ENV_FILE loaded but CUDA_VISIBLE_DEVICES is empty. Aborting."
+            exit 101
+        fi
+        echo "Running on cuda.q | Assigned GPU: ${CUDA_VISIBLE_DEVICES}"
+    else
+        echo "FATAL: cuda.q job started without GPU assignment ($ENV_FILE not found). Check the SGE prolog of this queue."
+        exit 100
+    fi
+fi
 
 # Requirements for this script
 #  installed versions of: FSL, FreeSurfer, Connectome Workbench (wb_command), gradunwarp (HCP version)
@@ -78,13 +133,10 @@ echo "$(basename $0) $@"
 #Set up pipeline environment variables and software
 source "$EnvironmentScript"
 
-# Set up species-specific environment variables (BrainScaleFactor, resolution, etc.)
-source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$SPECIES" --structres="0.5"
+# Set up species-specific environment variables (DiffWMProjAbs, FSBBRDIFF, etc.)
+source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$SPECIES" --structres="$StructRes"
 #HACK: work around the log tool name hack in SetUpSPECIES.sh
 log_SetToolName "$(basename -- "$0")"
-
-# Log the originating call
-echo "$@"
 
 # Assume that submission nodes have OPENMP enabled (needed for eddy - at least 8 cores suggested for HCP data)
 # NOTE: syntax for QUEUE has changed compared to earlier pipeline releases,
@@ -97,121 +149,130 @@ QUEUE=""
 PRINTCOM=""
 #PRINTCOM="echo"
 
+if [[ "${RunInline}" == "TRUE" ]]; then
+    queuing_command=()
+elif [[ "${RunLocal}" == "TRUE" || "${QUEUE}" == "" ]]; then
+    echo "About to locally run ${HCPPIPEDIR}/DiffusionPreprocessing/DiffPreprocPipeline.sh"
+    queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
+else
+    echo "About to use fsl_sub to queue ${HCPPIPEDIR}/DiffusionPreprocessing/DiffPreprocPipeline.sh"
+    queuing_command=("${FSLDIR}/bin/fsl_sub" -q "$QUEUE")
+fi
+if [ "$DryRun" = "TRUE" ]; then
+    queuing_command=(echo)
+fi
+
 ########################################## INPUTS ##########################################
 
 # Scripts called by this script do assume they run on the outputs of the PreFreeSurfer Pipeline,
 # which is a prerequisite for this pipeline.
 
-# Per-subject configuration is expected to be provided via
-#   ${StudyFolder}/${Subject}/RawData/hcppipe_conf.txt
-# When that file is absent, edit the "manual fallback" block below to match your data.
-
 ######################################### DO WORK ##########################################
 
-for Subject in $Subjlist ; do
+# @-separated list of RawData files from a space or @ separated list, in the given order; EMPTY is kept
+raw_list () {
+    local out="" i
+    for i in ${1//@/ } ; do
+        if [[ "$i" == EMPTY ]]; then out+="@EMPTY"; else out+="@${RawDataDir}/${i}"; fi
+    done
+    echo "${out#@}"
+}
+
+for Subject in ${Subjlist//@/ } ; do
     echo "$Subject"
 
     RawDataDir="$StudyFolder/$Subject/RawData"
 
+    # settings of the previous subject must not leak into this one
+    unset DmrilistPositive DmrilistNegative EchoSpacing PEdir DmriTruePatientPosition DmriScannerPatientPosition \
+          DiffPosData DiffNegData DiffEchoSpacingSec DiffPEdir DiffTruePatientPosition DiffScannerPatientPosition \
+          DiffTopupConfig DiffResamp UseDWIPhaseZero ExtraEddyArgs Gradient GradientDistortionCoeffs
     if [ -f "${RawDataDir}/hcppipe_conf.txt" ]; then
         source "${RawDataDir}/hcppipe_conf.txt"
-        # ------------------------------------------------------------------------------
-        # Expected diffusion-related variables in hcppipe_conf.txt:
-        #   DiffPosData              # @-separated list of positive PE direction DWI files (names under RawData/)
-        #   DiffNegData              # @-separated list of negative PE direction DWI files
-        #   DiffEchoSpacingSec       # effective echo spacing of DWI in seconds
-        #   DiffPEdir                # 1 = LR/RL, 2 = AP/PA
-        #   GradientDistortionCoeffs # gradient distortion coefficient file or NONE
-        #   DiffTruePatientPosition  # HFS / FFS / HFSx / FFSx (true body orientation during scan)
-        #   DiffScannerPatientPosition # HFS / FFS (scanner-reported orientation)
-        #   DiffTopupConfig          # topup config file (optional; default b02b0.cnf)
-        #   DiffResamp               # eddy --resamp value (e.g., jac, lsr). Leave unset to skip.
-        #   UseDWIPhaseZero          # TRUE/FALSE - add T2w as phase-zero volume for topup
-        # ------------------------------------------------------------------------------
     else
-        echo "  NOTE: ${RawDataDir}/hcppipe_conf.txt not found."
-        echo "  Please prepare hcppipe_conf.txt, or uncomment and edit the manual fallback block."
-    fi
-    # ---- Manual fallback (uncomment and edit) ------------------------------------
-    #DiffPosData="DWI_dir99_RL_1 DWI_dir99_RL_2"   # space-separated file names under RawData/
-    #DiffNegData="DWI_dir99_LR_1 DWI_dir99_LR_2"   # opposite PE polarity
-    #DiffEchoSpacingSec="0.00078"                   # effective echo spacing in seconds
-    #DiffPEdir=1                                    # 1 for LR/RL, 2 for AP/PA
-    #GradientDistortionCoeffs="NONE"                # path to grad coefficient file or NONE
-    #DiffTruePatientPosition="HFSx"                 # e.g., sphinx head-first for NHP
-    #DiffScannerPatientPosition="HFS"               # scanner-reported orientation
-    #DiffTopupConfig=""                              # leave empty to use pipeline default
-    #DiffResamp=""                                   # eddy --resamp (e.g., jac or lsr); leave empty to omit
-    #UseDWIPhaseZero="FALSE"                        # TRUE to add T2w as phase-zero
-    # ------------------------------------------------------------------------------
-
-    # Build @-separated lists from space-separated file names under RawData/
-    if [ -n "${DiffPosData:-}" ]; then
-        PosData=""; for i in $DiffPosData ; do PosData="${PosData}@${RawDataDir}/${i}"; done
-        PosData="${PosData#@}"
-    fi
-    if [ -n "${DiffNegData:-}" ]; then
-        NegData=""; for i in $DiffNegData ; do NegData="${NegData}@${RawDataDir}/${i}"; done
-        NegData="${NegData#@}"
+        echo "ERROR: ${RawDataDir}/hcppipe_conf.txt not found"
+        exit 1
     fi
 
-    EchoSpacingSec="${DiffEchoSpacingSec:-}"
-    PEdir="${DiffPEdir:-1}"
+    PosData=$(raw_list "${DmrilistPositive:-${DiffPosData:-}}")
+    NegData=$(raw_list "${DmrilistNegative:-${DiffNegData:-}}")
+    PEdir="${PEdir:-${DiffPEdir:-}}"
+    TruePatientPosition="${DmriTruePatientPosition:-${DiffTruePatientPosition:-HFS}}"
+    ScannerPatientPosition="${DmriScannerPatientPosition:-${DiffScannerPatientPosition:-HFS}}"
+    if [ -n "${EchoSpacing:-}" ]; then
+        EchoSpacingArg="--echospacing=${EchoSpacing}"                  # msec
+    else
+        EchoSpacingArg="--echospacing-seconds=${DiffEchoSpacingSec:-}"
+    fi
+    if [ -z "$PosData" ] || [ -z "$NegData" ] || [ -z "$PEdir" ] || [[ "$EchoSpacingArg" == *= ]]; then
+        echo "ERROR: DmrilistPositive, DmrilistNegative, PEdir and EchoSpacing must be set in ${RawDataDir}/hcppipe_conf.txt"
+        exit 1
+    fi
+
     Gdcoeffs="${GradientDistortionCoeffs:-NONE}"
-    TruePatientPosition="${DiffTruePatientPosition:-HFS}"
-    ScannerPatientPosition="${DiffScannerPatientPosition:-HFS}"
-    UseDWIPhaseZero="${UseDWIPhaseZero:-FALSE}"
-    DiffTopupConfig="${DiffTopupConfig:-}"
-    DiffResamp="${DiffResamp:-}"
-
-    # Sanity check for required diffusion inputs
-    if [ -z "${PosData:-}" ] || [ -z "${NegData:-}" ] || [ -z "${EchoSpacingSec}" ]; then
-        echo "  ERROR: DiffPosData / DiffNegData / DiffEchoSpacingSec must be set (via hcppipe_conf.txt or manual fallback). Skipping ${Subject}."
-        continue
+    if [[ "$Gdcoeffs" == NONE && -n "${Gradient:-}" && "${Gradient}" != NONE ]]; then
+        Gdcoeffs="${GradientDistortionCoeffsDIR}/coeff_${Gradient}.grad"
     fi
 
-    # Compose NHP-specific option block for DiffPreprocPipeline.sh
-    nhp_opts=(
-        "--species=${SPECIES}"
-        "--wmprojabs=${DiffWMProjAbs:-2}"
-        "--truepatientposition=${TruePatientPosition}"
-        "--scannerpatientposition=${ScannerPatientPosition}"
-        "--usephasezero=${UseDWIPhaseZero}"
-    )
-    if [ -n "${DiffResamp}" ]; then
-        nhp_opts+=("--resamp=${DiffResamp}")
+    # eddy options; slice-to-volume motion correction when the json with SliceTiming is available
+    eddy_tokens=(--very_verbose ${ExtraEddyArgs:-})
+    json="$JSON"
+    if [ -z "$json" ]; then
+        first=$(echo "${PosData//@/ }" | tr ' ' '\n' | grep -v '^EMPTY$' | head -1)
+        json="$(remove_ext "$first").json"
+        [ -e "$json" ] || json=NONE
     fi
-    if [ -n "${DiffTopupConfig}" ]; then
-        nhp_opts+=("--topup-config-file=${DiffTopupConfig}")
+    if [ "$json" != NONE ]; then
+        echo "json: $json"
+        eddy_tokens+=(--niter=8 --fwhm=10,8,6,4,2,0,0,0 --nvoxhp=2000 --repol --ol_type=both --ol_nstd=5 --with_outliers
+                      --mporder=16 --s2v_niter=8 --estimate_move_by_susceptibility --mbs_niter=20 --residuals --initrand
+                      --json="$json")
+        # slice timing refers to all slices: do not drop a slice of odd-slice data
+        EnsureEvenSlices=FALSE
+    else
+        EnsureEvenSlices=TRUE
     fi
-
-    # Optional extra eddy args (e.g., slice-to-volume correction for NHP).
-    # Pass each token as a separate --extra-eddy-arg (the option is repeatable).
-    # Example: ExtraEddyArgs="--mporder=6 --s2v_niter=8 --s2v_lambda=1 --s2v_interp=trilinear"
-    ExtraEddyArgs="${ExtraEddyArgs:-}"
     extra_args=()
-    for token in ${ExtraEddyArgs}; do
+    for token in "${eddy_tokens[@]}"; do
         extra_args+=("--extra-eddy-arg=${token}")
     done
 
-    if [[ "${command_line_specified_run_local}" == "TRUE" || "${QUEUE}" == "" ]]; then
-        echo "About to locally run ${HCPPIPEDIR}/DiffusionPreprocessing/DiffPreprocPipeline.sh"
-        queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
-    else
-        echo "About to use fsl_sub to queue ${HCPPIPEDIR}/DiffusionPreprocessing/DiffPreprocPipeline.sh"
-        queuing_command=("${FSLDIR}/bin/fsl_sub" -q "$QUEUE")
+    nhp_opts=(
+        "--species=${SPECIES}"
+        "--wmprojabs=${DiffWMProjAbs:-2}"
+        "--fsbbrdiff=${FSBBRDIFF:-TRUE}"
+        "--brainscalefactor=${BrainScaleFactor:-1}"
+        "--truepatientposition=${TruePatientPosition}"
+        "--scannerpatientposition=${ScannerPatientPosition}"
+        "--usephasezero=${UseDWIPhaseZero:-TRUE}"
+    )
+    Resamp="${Resamp:-${DiffResamp:-}}"
+    if [ -n "${Resamp}" ]; then
+        nhp_opts+=("--resamp=${Resamp}")
+    fi
+    if [ -n "${DiffTopupConfig:-}" ]; then
+        nhp_opts+=("--topup-config-file=${DiffTopupConfig}")
     fi
 
-    "${queuing_command[@]}" "${HCPPIPEDIR}"/DiffusionPreprocessing/DiffPreprocPipeline.sh \
-        --path="${StudyFolder}" \
-        --session="${Subject}" \
-        --posData="${PosData}" \
-        --negData="${NegData}" \
-        --echospacing-seconds="${EchoSpacingSec}" \
-        --PEdir="${PEdir}" \
-        --gdcoeffs="${Gdcoeffs}" \
-        --printcom="${PRINTCOM}" \
-        "${nhp_opts[@]}" \
-        ${extra_args[@]+"${extra_args[@]}"}
+    args=(
+        --path="${StudyFolder}"
+        --session="${Subject}"
+        --posData="${PosData}"
+        --negData="${NegData}"
+        "${EchoSpacingArg}"
+        --PEdir="${PEdir}"
+        --gdcoeffs="${Gdcoeffs}"
+        --combine-data-flag=2
+        --ensure-even-slices="${EnsureEvenSlices}"
+        --runmode="${RunMode}"
+        --printcom="${PRINTCOM}"
+        "${nhp_opts[@]}"
+        "${extra_args[@]}"
+        )
 
+    "${queuing_command[@]}" "${HCPPIPEDIR}"/DiffusionPreprocessing/DiffPreprocPipeline.sh "${args[@]}" || exit $?
+
+    # The following lines are used for interactive debugging to set the positional parameters: $1 $2 $3 ...
+    echo "set -- ${args[*]}"
+    echo ". ${EnvironmentScript}"
 done

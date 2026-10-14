@@ -239,6 +239,12 @@ opts_AddOptional '--resamp' 'resamp_value' 'string' "Resamp value to pass to the
 
 opts_AddOptional '--usephasezero' 'UsePhaseZero' 'Boolean' "Use phase zero for NHP data" "False"
 
+opts_AddOptional '--runmode' 'RunMode' 'Default, Eddy or PostEddy (or 0, 1, 2)' "Stage to start from: Default (PreEddy, Eddy and PostEddy), Eddy (Eddy and PostEddy, using the existing PreEddy output) or PostEddy (only PostEddy, using the existing eddy output). Cross-sectional mode only" "Default"
+
+opts_AddOptional '--fsbbrdiff' 'FSBBRDIFF' 'TRUE or NONE' "NHP: refine the diffusion to T1w registration with FreeSurfer bbregister (TRUE), or use the FSL BBR result (NONE, e.g. species without FreeSurfer surfaces). Defaults to \$FSBBRDIFF from SetUpSPECIES.sh, else TRUE" "${FSBBRDIFF:-TRUE}"
+
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "NHP: brain size relative to human (BrainScaleFactor in SetUpSPECIES.sh), used to scale the image headers for the b0 to T1w FLIRT registration (flirt_scale.sh)" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -278,6 +284,16 @@ then
 fi
 
 IsLongitudinal=$(opts_StringToBool "$IsLongitudinal")
+
+case "$RunMode" in
+    0|Default)  RunMode=0 ;;
+    1|Eddy)     RunMode=1 ;;
+    2|PostEddy) RunMode=2 ;;
+    *) log_Err_Abort "Invalid --runmode '$RunMode': must be Default, Eddy or PostEddy (0, 1, 2)" ;;
+esac
+if (( IsLongitudinal && RunMode > 0 )); then
+    log_Err_Abort "--runmode is not supported in longitudinal mode"
+fi
 
 if (( IsLongitudinal == 0 )); then 
     if [ -z "$PEdir" -o -z "$PosInputImages" -o -z "$NegInputImages" ]; then 
@@ -411,8 +427,12 @@ if (( ! IsLongitudinal )); then
         "--scannerpatientposition=${ScannerPatientPosition}"
         "--usephasezero=${UsePhaseZero}")
 
-    log_Msg "pre_eddy_cmd: ${pre_eddy_cmd[*]}"
-    "${pre_eddy_cmd[@]}"
+    if (( RunMode < 1 )); then
+        log_Msg "pre_eddy_cmd: ${pre_eddy_cmd[*]}"
+        "${pre_eddy_cmd[@]}"
+    else
+        log_Msg "RunMode $RunMode: skipping Pre-Eddy Steps"
+    fi
 
     log_Msg "Invoking Eddy Step"
     eddy_cmd=("${HCPPIPEDIR}"/DiffusionPreprocessing/DiffPreprocPipeline_Eddy.sh
@@ -431,8 +451,12 @@ if (( ! IsLongitudinal )); then
         eddy_cmd+=(--resamp="$resamp_value")
     fi
 
-    log_Msg "eddy_cmd: ${eddy_cmd[*]}"
-    "${eddy_cmd[@]}"
+    if (( RunMode < 2 )); then
+        log_Msg "eddy_cmd: ${eddy_cmd[*]}"
+        "${eddy_cmd[@]}"
+    else
+        log_Msg "RunMode $RunMode: skipping Eddy Step"
+    fi
 else #copy cross-sectional output to longitudinal session
     log_Msg "Longitudinal mode, copying cross-sectional output of Pre-Eddy and Eddy steps to longitudinal session"
     cp -rf "$StudyFolder/$Session/Diffusion" "$StudyFolder/$SessionLong/Diffusion"
@@ -455,7 +479,9 @@ post_eddy_cmd=("${HCPPIPEDIR}/DiffusionPreprocessing/DiffPreprocPipeline_PostEdd
     "--t1w-cross2long-xfm=${T1wCross2LongXfm}"
     "--species=${SPECIES}"
     "--specieslabel=${SpeciesLabel}"
-    "--wmprojabs=${DiffWMProjAbs}")
+    "--wmprojabs=${DiffWMProjAbs}"
+    "--fsbbrdiff=${FSBBRDIFF}"
+    "--brainscalefactor=${BrainScaleFactor}")
 
 log_Msg "post_eddy_cmd: ${post_eddy_cmd[*]}"
 "${post_eddy_cmd[@]}"

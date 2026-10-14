@@ -42,6 +42,7 @@ T1wCross2LongXfm=$(getopt1 "--t1w-cross2long-xfm" "$@") # Additional transform f
 SPECIES=$(getopt1 "--species" "$@")                   # Human / RhesusMacaque / Marmoset / ... (default Human)
 WMProjAbs=$(getopt1 "--wmprojabs" "$@")               # Species-specific white-matter projection absolute distance (mm)
 FSBBRDIFF=$(getopt1 "--fsbbrdiff" "$@")               # TRUE | NONE — whether to run FreeSurfer bbregister on diffusion
+BrainScaleFactor=$(getopt1 "--brainscalefactor" "$@") # NHP: brain size relative to human, for flirt_scale.sh (header-only scaling)
 
 # Output Variables
 T1wOutputDirectory=$(getopt1 "--datadiffT1wdir" "$@") # "$12" #Path to T1w space diffusion data (for producing output)
@@ -53,6 +54,7 @@ dof=$(defaultopt $dof 6)
 SPECIES=$(defaultopt "$SPECIES" "Human")
 WMProjAbs=$(defaultopt "$WMProjAbs" "2")
 FSBBRDIFF=$(defaultopt "$FSBBRDIFF" "TRUE")
+BrainScaleFactor=$(defaultopt "$BrainScaleFactor" "1")
 
 IsLongitudinal=0
 if [ -n "$T1wCross2LongXfm" ]; then IsLongitudinal=1; fi
@@ -75,7 +77,30 @@ if (( ! IsLongitudinal )); then
 	${FSLDIR}/bin/imcp "$T1wBrainImage" "$WorkingDirectory"/"$T1wBrainImageFile"
 
 	#b0 FLIRT BBR and bbregister to T1w
-	${GlobalScripts}/epi_reg_dof --dof=${dof} --epi="$DataDirectory"/"$regimg" --t1="$T1wImage" --t1brain="$WorkingDirectory"/"$T1wBrainImageFile" --out="$WorkingDirectory"/"$regimg"2T1w_initII
+	if [[ "$SPECIES" == "Human" ]]; then
+		${GlobalScripts}/epi_reg_dof --dof=${dof} --epi="$DataDirectory"/"$regimg" --t1="$T1wImage" --t1brain="$WorkingDirectory"/"$T1wBrainImageFile" --out="$WorkingDirectory"/"$regimg"2T1w_initII
+	else
+		# NHP: same two FLIRT steps as epi_reg (initial, then BBR), but on images whose headers are scaled by
+		# BrainScaleFactor (flirt_scale.sh), since FLIRT's search, smoothing and BBR distance are tuned in mm for
+		# the human brain. The WM segmentation for BBR is the FreeSurfer cerebral white matter (ribbon) instead of
+		# FAST, which is unreliable on small brains. Outputs are named as epi_reg's. - TH 2026
+		log_Msg "NHP: b0 to T1w with flirt_scale.sh (x${BrainScaleFactor}): corratio, then BBR"
+		${FSLDIR}/bin/fslmaths "$DataDirectory"/"$regimg" -mas "$DataDirectory"/nodif_brain_mask "$WorkingDirectory"/"$regimg"_brain
+		${GlobalScripts}/flirt_scale.sh -in "$WorkingDirectory"/"$regimg"_brain -ref "$WorkingDirectory"/"$T1wBrainImageFile" \
+			-dof ${dof} -cost corratio --bothscale=${BrainScaleFactor} -omat "$WorkingDirectory"/"$regimg"2T1w_initII_init.mat
+		Ribbon="$(dirname "$T1wImage")"/ribbon
+		if [[ $(${FSLDIR}/bin/imtest "$Ribbon") == 1 ]]; then
+			${FSLDIR}/bin/fslmaths "$Ribbon" -thr 2 -uthr 2 -bin "$WorkingDirectory"/wmseg_lh
+			${FSLDIR}/bin/fslmaths "$Ribbon" -thr 41 -uthr 41 -bin -add "$WorkingDirectory"/wmseg_lh -bin "$WorkingDirectory"/wmseg
+			${FSLDIR}/bin/imrm "$WorkingDirectory"/wmseg_lh
+			${GlobalScripts}/flirt_scale.sh -in "$DataDirectory"/"$regimg" -ref "$T1wImage" -dof ${dof} -cost bbr \
+				-wmseg "$WorkingDirectory"/wmseg -init "$WorkingDirectory"/"$regimg"2T1w_initII_init.mat \
+				-schedule ${FSLDIR}/etc/flirtsch/bbr.sch --bothscale=${BrainScaleFactor} -omat "$WorkingDirectory"/"$regimg"2T1w_initII.mat
+		else
+			log_Warn "$Ribbon not found: no BBR, using the corratio registration"
+			cp "$WorkingDirectory"/"$regimg"2T1w_initII_init.mat "$WorkingDirectory"/"$regimg"2T1w_initII.mat
+		fi
+	fi
 
 	${FSLDIR}/bin/applywarp --rel --interp=spline -i "$DataDirectory"/"$regimg" -r "$T1wImage" --premat="$WorkingDirectory"/"$regimg"2T1w_initII_init.mat -o "$WorkingDirectory"/"$regimg"2T1w_init.nii.gz
 	${FSLDIR}/bin/applywarp --rel --interp=spline -i "$DataDirectory"/"$regimg" -r "$T1wImage" --premat="$WorkingDirectory"/"$regimg"2T1w_initII.mat -o "$WorkingDirectory"/"$regimg"2T1w_initII.nii.gz
