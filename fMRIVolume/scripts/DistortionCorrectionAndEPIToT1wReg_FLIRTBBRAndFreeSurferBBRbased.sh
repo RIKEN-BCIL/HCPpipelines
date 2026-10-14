@@ -172,6 +172,8 @@ opts_AddOptional '--SEPhaseZeroFSBrainmask' 'SpinEchoPhaseEncodeZeroFSBrainmask'
 
 opts_AddOptional '--species' 'SPECIES' 'string' "Species label (Human, Macaque, Marmoset, etc.)" "Human"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "NHP: brain size relative to human (SetUpSPECIES.sh); the FLIRT registrations of the scout to T1w scale the image headers by it (flirt_scale.sh)" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -180,6 +182,11 @@ then
 fi
 
 IsLongitudinal=$(opts_StringToBool "$IsLongitudinal")
+
+# NHP: FLIRT with image headers scaled by BrainScaleFactor (FLIRT's subsampling, smoothing and search are tuned
+# in mm for the human brain); FLIRT BBR results do not depend on the scaling but it is used for uniformity.
+FLIRTS="${HCPPIPEDIR_Global}/flirt_scale.sh"
+FLIRTSOPT="--bothscale=${BrainScaleFactor}"
 
 # set betspecieslabel based on species
 case $SPECIES in
@@ -501,6 +508,7 @@ if (( ! IsLongitudinal )); then
             # Use topup to distortion correct the scout scans
             # using a blip-reversed SE pair "fieldmap" sequence
             ${GlobalScripts}/TopupPreprocessingAll.sh \
+                --brainscalefactor=${BrainScaleFactor} \
                 --workingdir=${WD}/FieldMap \
                 --phaseone=${SpinEchoPhaseEncodeNegative} \
                 --phasetwo=${SpinEchoPhaseEncodePositive} \
@@ -564,10 +572,10 @@ if (( ! IsLongitudinal )); then
 
                 log_Msg "bet command: bet4animal ${WD}/${ScoutInputFileSE}_undistorted.nii.gz ${WD}/${ScoutInputFileSE}_undistorted_brain.nii.gz -m -f ${betfraction} -z ${betspecieslabel}"
                 $FSLDIR/bin/bet4animal ${WD}/${ScoutInputFileSE}_undistorted.nii.gz ${WD}/${ScoutInputFileSE}_undistorted_brain.nii.gz -m -f ${betfraction} -z ${betspecieslabel}
-                flirt -in ${WD}/${ScoutInputFileSE}_undistorted_brain.nii.gz $initcoord -ref ${WD}/${T1wBrainImageFile} -dof 6 -o ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI.nii.gz -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI.mat
+                ${FLIRTS} ${FLIRTSOPT} -in ${WD}/${ScoutInputFileSE}_undistorted_brain.nii.gz $initcoord -ref ${WD}/${T1wBrainImageFile} -dof 6 -o ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI.nii.gz -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI.mat
 
                 # initialize with 6-dof and default cost function of corratio with brain mask as an inweight
-                ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII.mat -interp spline -dof 6 -nosearch -o ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII
+                ${FLIRTS} ${FLIRTSOPT} -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initI -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII.mat -interp spline -dof 6 -nosearch -o ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII
                 ${FSLDIR}/bin/fslmaths ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -mas ${WD}/${T1wBrainImageFile}_mask_dil ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII
 
                 # fine tuning with FSL-BBR between fieldmap and T1w_acpc
@@ -579,9 +587,9 @@ if (( ! IsLongitudinal )); then
 
                     log_Msg "register T1w contrast scout to T1w struc with FSL-BBR"
                     # calculate outer brain boundary for FSL-BBR
-                    ${FSLDIR}/bin/fslmaths ${SubjectFolder}/T1w/brainmask_fs.nii.gz -bin ${WD}/brainmask_fs
+                    ${FSLDIR}/bin/fslmaths ${SessionFolder}/T1w/brainmask_fs.nii.gz -bin ${WD}/brainmask_fs
                     # use flipped bbrslope and brain boundary
-                    ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope $BBRslope -out ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII
+                    ${FLIRTS} ${FLIRTSOPT} -interp spline -dof 6 -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope $BBRslope -out ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII
                     ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -init ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/measurecost1.sch -bbrslope 0.5 | awk 'NR==1 {print $1}' > ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat.mincost
 
                 elif [ $BBRContrast = "T2w" ] ; then
@@ -589,12 +597,17 @@ if (( ! IsLongitudinal )); then
 
                     log_Msg "register T2w contrast scout to T1w struc with FSL BBR"
                     #${HCPPIPEDIR_Global}/epi_reg_dof --dof=${dof} --epi=${WD}/${ScoutInputFile}${ScoutExtension} --t1=${T1wImage} --t1brain=${WD}/${T1wBrainImageFile} --out=${WD}/${ScoutInputFile}${ScoutExtension}2T1w_init
-                    ${HCPPIPEDIR_Global}/epi_reg_dof --dof=${dof} --epi=${WD}/${ScoutInputFileSE}_undistorted2T1w_initII --t1=${T1wImage} --t1brain=${WD}/${T1wBrainImageFile} --out=${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII
-                    ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -init ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII_fast_wmseg -cost bbr -schedule ${FSLDIR}/etc/flirtsch/measurecost1.sch -bbrslope $BBRslope | awk 'NR==1 {print $1}' > ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat.mincost
+                    # WM segmentation from FreeSurfer (cerebral WM of wmparc) instead of epi_reg's FAST, which is less
+                    # accurate in NHP (b0-to-T1w test: FS bbregister cost at the FSL-BBR result 0.126 -> 0.121) - TH 2026
+                    ${FSLDIR}/bin/fslmaths ${SessionFolder}/T1w/wmparc -thr 2 -uthr 2 -bin ${WD}/wmseg_lh
+                    ${FSLDIR}/bin/fslmaths ${SessionFolder}/T1w/wmparc -thr 41 -uthr 41 -bin -add ${WD}/wmseg_lh -bin ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII_wmseg
+                    ${FSLDIR}/bin/imrm ${WD}/wmseg_lh
+                    ${FLIRTS} ${FLIRTSOPT} -interp spline -dof ${dof} -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${T1wImage} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII_wmseg -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope $BBRslope -out ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII
+                    ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -init ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -wmseg ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII_wmseg -cost bbr -schedule ${FSLDIR}/etc/flirtsch/measurecost1.sch -bbrslope $BBRslope | awk 'NR==1 {print $1}' > ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat.mincost
 
                 elif [ $BBRContrast = "NONE" ] ; then
                     log_Msg "register scout to T1w with cost function of normmi"
-                    ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -out ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII -nosearch
+                    ${FLIRTS} ${FLIRTSOPT} -interp spline -dof 6 -in ${WD}/${ScoutInputFileSE}_undistorted2T1w_initII -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII.mat -out ${WD}/${ScoutInputFileSE}_undistorted2T1w_initIII -nosearch
                 fi
 
                 # combine initial registraion (Fieldmap2T1w_acpc.mat) and fine tune registration (/${ScoutInputFileSE}_undistorted2T1w_init_TMP.mat) to generate second init registration
@@ -713,6 +726,7 @@ if (( ! IsLongitudinal )); then
             # 2/ Run topup on SE pair to estimate B0 field map
             log_Msg "Running TopupPreprocessingAll with SE parameters"
             ${GlobalScripts}/TopupPreprocessingAll.sh \
+                --brainscalefactor=${BrainScaleFactor} \
                 --workingdir=${WD}/FieldMap \
                 --phaseone=${SpinEchoPhaseEncodeNegative} \
                 --phasetwo=${SpinEchoPhaseEncodePositive} \
@@ -945,7 +959,7 @@ if (( ! IsLongitudinal )); then
     log_Msg "Check to see if FreeSurferNHP.sh was used"
     if [ "$SPECIES" != "Human" ] ; then # - for NHP TH 2017-2024
         if [ "$BBRContrast" = "T1w" ]; then
-            BBRopt="--t1 --${dof}"
+            BBRopt="--t1 --${dof} "
             BBRopt+="--wm-proj-abs 1.1 --gm-proj-abs 0.2 "  # macaque MION EPI/pial surface registration. TO DO: marmoset MION  - TH 2023
             BBRopt+="--brute1max 2 --brute1delta 2 "        # limited coarse search in NHP - TH Nov 2024
 
@@ -978,7 +992,7 @@ if (( ! IsLongitudinal )); then
 
         elif [ "$BBRContrast" = "NONE" ]; then
             log_Msg "Use refined registration with EPI and T1w"
-            flirt -in ${WD}/${ScoutInputFileSE}${ScoutExtension}2T1w_init.nii.gz -ref ${WD}/${T1wBrainImageFile} -dof 6 -nosearch -omat ${WD}/SEEPItoT1w.mat -o ${WD}/${ScoutInputFileSE}${ScoutExtension}2T1w.nii.gz
+            ${FLIRTS} ${FLIRTSOPT} -in ${WD}/${ScoutInputFileSE}${ScoutExtension}2T1w_init.nii.gz -ref ${WD}/${T1wBrainImageFile} -dof 6 -nosearch -omat ${WD}/SEEPItoT1w.mat -o ${WD}/${ScoutInputFileSE}${ScoutExtension}2T1w.nii.gz
         fi
 
         if [[ ! $DistortionCorrection == $SPIN_ECHO_METHOD_OPT ]]; then
@@ -1016,8 +1030,8 @@ if (( ! IsLongitudinal )); then
                 if [[ "$BBRContrast" = T1w ]]; then
                     # use FSL-BBR
                     # use flipped bbrslope and brain boundary
-                    ${FSLDIR}/bin/fslmaths ${SubjectFolder}/T1w/brainmask_fs.nii.gz -bin ${WD}/brainmask_fs
-                    ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope 0.5 -out ${WD}/${ScoutInputFileGE}_undistorted2T1w_FSLBBR
+                    ${FSLDIR}/bin/fslmaths ${SessionFolder}/T1w/brainmask_fs.nii.gz -bin ${WD}/brainmask_fs
+                    ${FLIRTS} ${FLIRTSOPT} -interp spline -dof 6 -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope 0.5 -out ${WD}/${ScoutInputFileGE}_undistorted2T1w_FSLBBR
                     ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -init ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/brainmask_fs -cost bbr -schedule ${FSLDIR}/etc/flirtsch/measurecost1.sch -bbrslope 0.5 | awk 'NR==1 {print $1}' > ${WD}/GEEPItoT1w_FSLBBR.mat.mincost
                     log_Msg "Run FreeSurfer bbregister"
                     ### FREESURFER BBR - found to be an improvement, probably due to better GM/WM boundary
@@ -1042,8 +1056,8 @@ if (( ! IsLongitudinal )); then
                 elif [[ "$BBRContrast" = T2w ]]; then
 
                     log_Msg "Run FSL BBR with FLIRT"
-                    ${FSLDIR}/bin/fslmaths ${SubjectFolder}/T1w/wmparc -thr 2 -uthr 2 -bin -mul 39 -add ${SubjectFolder}/T1w/wmparc -thr 41 -uthr 41 -bin ${WD}/wmseg_acpc_dc
-                    ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/wmseg_acpc_dc -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope -0.5  -out ${WD}/${ScoutInputFileGE}_undistorted2T1w
+                    ${FSLDIR}/bin/fslmaths ${SessionFolder}/T1w/wmparc -thr 2 -uthr 2 -bin -mul 39 -add ${SessionFolder}/T1w/wmparc -thr 41 -uthr 41 -bin ${WD}/wmseg_acpc_dc
+                    ${FLIRTS} ${FLIRTSOPT} -interp spline -dof 6 -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -omat ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/wmseg_acpc_dc -cost bbr -schedule ${FSLDIR}/etc/flirtsch/bbr.sch -bbrslope -0.5  -out ${WD}/${ScoutInputFileGE}_undistorted2T1w
                     ${FSLDIR}/bin/flirt -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init -ref ${WD}/${T1wBrainImageFile} -init ${WD}/GEEPItoT1w_FSLBBR.mat -wmseg ${WD}/wmseg_acpc_dc -cost bbr -schedule ${FSLDIR}/etc/flirtsch/measurecost1.sch -bbrslope -0.5 | awk 'NR==1 {print $1}' > ${WD}/GEEPItoT1w_FSLBBR.mat.mincost
 
                     BBRopt="--t2 --${dof} --wm-proj-abs ${WMProjAbs} "
@@ -1062,7 +1076,7 @@ if (( ! IsLongitudinal )); then
 
                     # Create FSL-style matrix and then combine with existing warp fields
                     log_Msg "Create FSL-style matrix and then combine with existing warp fields"
-                    ${FREESURFER_HOME}/bin/tkregister2 --noedit --reg ${WD}/GEEPItoT1w.dat --mov ${WD}/${ScoutInputFileGE}_undistorted2T1w_init.nii.gz --targ ${T1wImage}.nii.gz --fslregout ${WD}/GEEPItoT1w_FSBBR.mat
+                    ${FREESURFER_HOME}/bin/tkregister2 --noedit --reg ${WD}/GEEPItoT1w_FSBBR.dat --mov ${WD}/${ScoutInputFileGE}_undistorted2T1w_init.nii.gz --targ ${T1wImage}.nii.gz --fslregout ${WD}/GEEPItoT1w_FSBBR.mat
 
                     # Combine xfms of FSL-BBR and FS-BBR
                     log_Msg "Combine xfms of FSL-BBR and FS-BBR"
@@ -1073,7 +1087,7 @@ if (( ! IsLongitudinal )); then
                     applywarp -i ${WD}/FieldMap/TopupSiglossweight -r ${WD}/${ScoutInputFileGE}_undistorted2T1w_init.nii.gz --premat=${WD}/${ScoutInputFileGE}_undistorted2T1w_init.mat -o ${WD}/${ScoutInputFileGE}_undistorted_siglossweight --interp=trilinear
                     fslmaths ${WD}/${ScoutInputFileGE}_undistorted_siglossweight -thr 0.5 -bin ${WD}/${ScoutInputFileGE}_undistorted_siglossweight
                     fslmaths ${WD}/${ScoutInputFileGE}_undistorted_siglossweight -dil ${WD}/${ScoutInputFileGE}_undistorted_siglossweight_dil
-                    flirt -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init.nii.gz -ref ${WD}/${T1wBrainImageFile} -dof 6 -nosearch -omat ${WD}/GEEPItoT1w.mat -inweight ${WD}/${ScoutInputFileGE}_undistorted_siglossweight_dil
+                    ${FLIRTS} ${FLIRTSOPT} -in ${WD}/${ScoutInputFileGE}_undistorted2T1w_init.nii.gz -ref ${WD}/${T1wBrainImageFile} -dof 6 -nosearch -omat ${WD}/GEEPItoT1w.mat -inweight ${WD}/${ScoutInputFileGE}_undistorted_siglossweight_dil
                 fi
             fi
             ## Finish SBRef2strucBBR

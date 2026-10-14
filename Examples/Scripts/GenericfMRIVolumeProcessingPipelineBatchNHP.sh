@@ -1,44 +1,36 @@
 #!/bin/bash
 
-
-get_batch_options() {
-    local arguments=("$@")
-
-    command_line_specified_study_folder=""
-    command_line_specified_subj=""
-    command_line_specified_run_local="FALSE"
-
-    local index=0
-    local numArgs=${#arguments[@]}
-    local argument
-
-    while [ ${index} -lt ${numArgs} ]; do
-        argument=${arguments[index]}
-
-        case ${argument} in
-            --StudyFolder=*)
-                command_line_specified_study_folder=${argument#*=}
-                index=$(( index + 1 ))
-                ;;
-            --Subject=*)
-                command_line_specified_subj=${argument#*=}
-                index=$(( index + 1 ))
-                ;;
-            --runlocal)
-                command_line_specified_run_local="TRUE"
-                index=$(( index + 1 ))
-                ;;
-            *)
-                echo ""
-                echo "ERROR: Unrecognized Option: ${argument}"
-                echo ""
-                exit 1
-                ;;
-        esac
-    done
+Usage () {
+    echo "$(basename $0) --StudyFolder=<path> --Subject=<id> --Species=<species> [options]"
+    echo ""
+    echo "Options:"
+    echo "  --StudyFolder: Path to the study folder containing subject data"
+    echo "  --Subject: Subject identifier (multiple subjects can be separated by space or @)"
+    echo "  --Species: Species type (Human, Chimp, MacaqueMac30BS, MacaqueCyno, MacaqueRhesus, MacaqueSnow, NightMonkey, Marmoset)"
+    echo "  --StrucRes: Structural resolution in mm (--StructRes is also accepted; only used to set up species variables)"
+    echo "  --Session: session number(s) in hcppipe_conf.txt, comma or space separated (default: all)"
+    echo "  --fMRIName: process only this fMRI run (name without extension)"
+    echo "  --BBR: BBR contrast for the EPI to T1w registration: T2w (default), T1w (e.g. MION fMRI) or NONE (also 2, 1, 0)"
+    echo "  --BiasCorrection: NONE (default), LEGACY (T1w-based) or SEBASED (SE-EPI-based) (also 0, 1, 2)"
+    echo "  --MCType: motion correction type, MCFLIRT (default) or FLIRT"
+    echo "  --RunMode: Default (or 1): all stages"
+    echo "             DistortionCorrection (or 2): from the distortion correction and EPI to T1w registration"
+    echo "             OneStepResampling (or 3): from the one-step resampling and intensity normalization"
+    echo "  --UseJacobian: TRUE or FALSE (default: TRUE for TOPUP, FALSE for FIELDMAP)"
+    echo "  --UseT2wAsPhaseZero: TRUE (default) or FALSE; use FALSE when fMRI was scanned in a different session from T2w"
+    echo "  --EnvironmentScript: pipeline environment script (default: see user-editable section)"
+    echo "  --dry-run: print the pipeline commands without running them"
+    echo "  --runlocal: run on this machine, one run at a time, with the output captured to files"
+    echo "  --inline: run on this machine with the output to stdout/stderr (e.g. inside a job submitted by a wrapper)"
+    echo ""
+    echo "Scan settings are read per subject from <StudyFolder>/<Subject>/RawData/hcppipe_conf.txt"
+    echo "(Tasklist, Taskreflist, TopupPositive, TopupNegative, PhaseEncodinglist, DwellTime, and optionally"
+    echo "TopupPositive2, TopupNegative2, InitWorldMat, TruePatientPosition [HFS, HFSx, FFSx], ScannerPatientPosition"
+    echo "[HFS, HFP, FFS, FFP], MagnitudeInputName/PhaseInputName, Gradient or GradientDistortionCoeffs;"
+    echo "sessions separated by @)."
+    echo ""
+    exit 1
 }
-
-get_batch_options "$@"
 
 ########################################## EDIT BELOW ##########################################
 
@@ -74,9 +66,9 @@ MCType="MCFLIRT"
 #   OneStepResampling: skip GDC, MotionCorrection, and DistortionCorrection
 RunMode="Default"
 
-# Jacobian correction (True or False)
-# Defaults to True for TOPUP, False for FIELDMAP if not set
-UseJacobian="True"
+# Jacobian correction (TRUE or FALSE)
+# Defaults to TRUE for TOPUP, FALSE for FIELDMAP if not set
+UseJacobian=""
 
 # Use T2w image as phase-zero reference (TRUE or FALSE)
 # Set to FALSE when fMRI was scanned in a different session from T2w
@@ -97,23 +89,101 @@ fmriname=""
 #structural image resolution
 StructRes=0.5
 
+RunLocal="FALSE"
+RunInline="FALSE"
+
 ########################################## END EDIT ##########################################
 
-# Use any command line specified options to override variable settings above
-if [ -n "${command_line_specified_study_folder}" ]; then
-    StudyFolder="${command_line_specified_study_folder}"
-fi
+get_batch_options() {
+    local arguments=("$@")
 
-if [ -n "${command_line_specified_subj}" ]; then
-    Subjlist="${command_line_specified_subj}"
-fi
+    local index=0
+    local numArgs=${#arguments[@]}
+    local argument
+
+    while [ ${index} -lt ${numArgs} ]; do
+        argument=${arguments[index]}
+
+        case ${argument} in
+            --StudyFolder=*)
+                StudyFolder=${argument#*=}
+                ;;
+            --Subject=*)
+                Subjlist=${argument#*=}
+                ;;
+            --Species=*)
+                SPECIES=${argument#*=}
+                ;;
+            --StrucRes=*|--StructRes=*)
+                StructRes=${argument#*=}
+                ;;
+            --Session=*)
+                SpecSessionlist=${argument#*=}
+                ;;
+            --fMRIName=*)
+                fmriname=${argument#*=}
+                ;;
+            --BBR=*)
+                BBRContrast=${argument#*=}
+                ;;
+            --BiasCorrection=*)
+                BiasCorrection=${argument#*=}
+                ;;
+            --MCType=*)
+                MCType=${argument#*=}
+                ;;
+            --RunMode=*)
+                RunMode=${argument#*=}
+                ;;
+            --UseJacobian=*)
+                UseJacobian=${argument#*=}
+                ;;
+            --UseT2wAsPhaseZero=*)
+                UseT2wAsPhaseZero=${argument#*=}
+                ;;
+            --EnvironmentScript=*)
+                EnvironmentScript=${argument#*=}
+                ;;
+            --dry-run)
+                DryRun="TRUE"
+                ;;
+            --runlocal)
+                RunLocal="TRUE"
+                ;;
+            --inline)
+                RunInline="TRUE"
+                ;;
+            *)
+                echo ""
+                echo "ERROR: Unrecognized Option: ${argument}"
+                echo ""
+                Usage
+                ;;
+        esac
+        index=$(( index + 1 ))
+    done
+}
+
+get_batch_options "$@"
+
+# numeric aliases (as in the BCIL hcppipe)
+case "$BBRContrast" in 0) BBRContrast=NONE ;; 1) BBRContrast=T1w ;; 2) BBRContrast=T2w ;; esac
+case "$BiasCorrection" in 0) BiasCorrection=NONE ;; 1) BiasCorrection=LEGACY ;; 2) BiasCorrection=SEBASED ;; esac
+case "$RunMode" in 1) RunMode=Default ;; 2) RunMode=DistortionCorrection ;; 3) RunMode=OneStepResampling ;; esac
+case "$RunMode" in
+    Default|DistortionCorrection|OneStepResampling) ;;
+    *) echo "ERROR: unknown --RunMode=$RunMode"; exit 1 ;;
+esac
+fmriname=$(basename "${fmriname%.nii.gz}"); fmriname=${fmriname%.nii}
+SpecSessionlist=${SpecSessionlist//,/ }
 
 # Report major script control variables
 echo "StudyFolder: ${StudyFolder}"
 echo "Subjlist: ${Subjlist}"
 echo "EnvironmentScript: ${EnvironmentScript}"
 echo "SPECIES: ${SPECIES}"
-echo "Run locally: ${command_line_specified_run_local}"
+echo "RunMode: ${RunMode}"
+echo "Run locally: ${RunLocal}"
 
 # Set up pipeline environment variables and software
 source "$EnvironmentScript"
@@ -146,7 +216,7 @@ source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$SPECIES" --str
 #T1wTemplate, T1wTemplateBrain, T1wTemplate2mm, T2wTemplate, etc.
 
 # Log the originating call
-echo "$@"
+echo "$(basename $0) $@"
 
 #NOTE: syntax for QUEUE has changed compared to earlier pipeline releases,
 #DO NOT include "-q " at the beginning
@@ -158,6 +228,8 @@ if [[ -n $HCPPIPEDEBUG ]]
 then
     set -x
 fi
+
+SCRIPT_NAME=$(basename "$0")
 
 ########################################## INPUTS ##########################################
 
@@ -175,55 +247,64 @@ fi
 
 ######################################### DO WORK ##########################################
 
-SCRIPT_NAME=$(basename "$0")
-echo "$SCRIPT_NAME"
+if [[ "${RunInline}" == "TRUE" ]] ; then
+    queuing_command=()
+elif [[ "${RunLocal}" == "TRUE" || "$QUEUE" == "" ]] ; then
+    queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
+else
+    queuing_command=("$FSLDIR/bin/fsl_sub" -q "$QUEUE")
+fi
+if [ "$DryRun" = "TRUE" ] ; then
+    queuing_command=(echo)
+fi
 
-for Subject in $Subjlist ; do
+# strip leading/trailing @
+trim_at () { local s="$1"; s=${s#@}; echo "${s%@}"; }
+
+# SE image for the n-th run of a session: the n-th of the list, or the first if the list is shorter
+se_image () {
+    local f
+    f=$(echo $1 | cut -d " " -f $fmrinum)
+    [ -n "$f" ] || f=$(echo $1 | cut -d " " -f 1)
+    imglob -extension "${StudyFolder}/${Subject}/RawData/$f"
+}
+
+for Subject in ${Subjlist//@/ } ; do
     echo "${SCRIPT_NAME}: Processing Subject: ${Subject}"
 
-    # Source per-subject configuration
-    # If hcppipe_conf.txt exists, it will be sourced to set the variables below.
-    # Otherwise, set these variables manually in this section.
+    # settings of the previous subject must not leak into this one
+    unset Tasklist Taskreflist TopupPositive TopupNegative TopupPositive2 TopupNegative2 PhaseEncodinglist \
+          DwellTime InitWorldMat ScannerPatientPosition TruePatientPosition \
+          MagnitudeInputName PhaseInputName Gradient GradientDistortionCoeffs
     if [ -e "${StudyFolder}/${Subject}/RawData/hcppipe_conf.txt" ] ; then
         source "${StudyFolder}/${Subject}/RawData/hcppipe_conf.txt"
     else
-      echo "${SCRIPT_NAME}: hcppipe_conf.txt not found for ${Subject}, using inline defaults"
+        echo "ERROR: ${StudyFolder}/${Subject}/RawData/hcppipe_conf.txt not found"
+        exit 1
     fi
-    # Set these variables manually when hcppipe_conf.txt is not available.
-    # Sessions are separated by @ delimiters. Within each session, runs are space-delimited.
-    # Example for a single session with two fMRI runs:
-    #   Tasklist="rest1 task1"
-    # Example for two sessions (separated by @):
-    #   Tasklist="rest1 task1@rest2 task2"
-    #   Taskreflist="rest1_SBRef task1_SBRef"
-    #   TopupPositive="SE_AP SE_AP"
-    #   TopupNegative="SE_PA SE_PA"
-    #   PhaseEncodinglist="y y"
-    #   Fmriconcatlist=""
-    #   DwellTime="0.00058"
-    #   InitWorldMat=""
-    #   TruePatientPosition="HFS"
-    #   ScannerPatientPosition="HFS"
-    #   TopupPositive2=""
-    #   TopupNegative2=""
-    #   Gradient=""
-    #   MagnitudeInputName=""
-    #   PhaseInputName=""
 
-    OrigTasklist="$Tasklist"
-    OrigTaskreflist="$Taskreflist"
-    OrigTopupPositive="$TopupPositive"
-    OrigTopupNegative="$TopupNegative"
-    OrigPhaseEncodinglist="$PhaseEncodinglist"
-    OrigFmriconcatlist="$Fmriconcatlist"
-    OrigDwellTime="$DwellTime"
-    OrigInitWorldMat="$InitWorldMat"
-    OrigScannerPatientPosition="$ScannerPatientPosition"
-    OrigTruePatientPosition="$TruePatientPosition"
-    OrigTopupPositive2="$TopupPositive2"
-    OrigTopupNegative2="$TopupNegative2"
+    OrigTasklist=$(trim_at "$Tasklist")
+    OrigTaskreflist=$(trim_at "$Taskreflist")
+    OrigTopupPositive=$(trim_at "$TopupPositive")
+    OrigTopupNegative=$(trim_at "$TopupNegative")
+    OrigPhaseEncodinglist=$(trim_at "$PhaseEncodinglist")
+    OrigDwellTime=$(trim_at "$DwellTime")
+    OrigInitWorldMat=$(trim_at "$InitWorldMat")
+    OrigScannerPatientPosition=$(trim_at "$ScannerPatientPosition")
+    OrigTruePatientPosition=$(trim_at "$TruePatientPosition")
+    OrigTopupPositive2=$(trim_at "$TopupPositive2")
+    OrigTopupNegative2=$(trim_at "$TopupNegative2")
+    OrigMagnitudeInputName=$(trim_at "$MagnitudeInputName")
+    OrigPhaseInputName=$(trim_at "$PhaseInputName")
 
-    # Determine session list
+    if [ -z "$GradientDistortionCoeffs" ] ; then
+        if [ -n "$Gradient" ] ; then
+            GradientDistortionCoeffs="${GradientDistortionCoeffsDIR}/coeff_${Gradient}.grad"
+        else
+            GradientDistortionCoeffs="NONE"
+        fi
+    fi
+
     if [ -n "$SpecSessionlist" ] ; then
         Sessionlist="$SpecSessionlist"
     else
@@ -234,43 +315,40 @@ for Subject in $Subjlist ; do
     for session in $Sessionlist ; do
         echo "  ${SCRIPT_NAME}: Processing Session: ${session}"
 
-        # Extract session-specific variables
         SessionTasklist=$(echo $OrigTasklist | cut -d '@' -f ${session})
         SessionTaskreflist=$(echo $OrigTaskreflist | cut -d '@' -f ${session})
         SessionTopupPositive=$(echo $OrigTopupPositive | cut -d '@' -f ${session})
         SessionTopupNegative=$(echo $OrigTopupNegative | cut -d '@' -f ${session})
-        PhaseEncodinglist=$(echo $OrigPhaseEncodinglist | cut -d '@' -f ${session})
-        fmriconcat=$(echo $OrigFmriconcatlist | cut -d '@' -f ${session} | sed -e 's/ //g')
-        DwellTime=$(echo $OrigDwellTime | cut -d '@' -f ${session} | sed -e 's/ //g')
-        ScannerPatientPosition=$(echo $OrigScannerPatientPosition | cut -d '@' -f ${session} | sed -e 's/ //g')
-        TruePatientPosition=$(echo $OrigTruePatientPosition | cut -d '@' -f ${session} | sed -e 's/ //g')
+        SessionPhaseEncodinglist=$(echo $OrigPhaseEncodinglist | cut -d '@' -f ${session})
+        SessionDwellTime=$(echo $OrigDwellTime | cut -d '@' -f ${session} | sed -e 's/ //g')
+        SessionScannerPatientPosition=$(echo $OrigScannerPatientPosition | cut -d '@' -f ${session} | sed -e 's/ //g')
+        SessionTruePatientPosition=$(echo $OrigTruePatientPosition | cut -d '@' -f ${session} | sed -e 's/ //g')
         SessionTopupPositive2=$(echo $OrigTopupPositive2 | cut -d '@' -f ${session})
         SessionTopupNegative2=$(echo $OrigTopupNegative2 | cut -d '@' -f ${session})
 
-        # Validate InitWorldMat if specified
+        FieldMapMagnitude=$(echo $OrigMagnitudeInputName | cut -d '@' -f ${session} | sed -e 's/ //g')
+        FieldMapPhase=$(echo $OrigPhaseInputName | cut -d '@' -f ${session} | sed -e 's/ //g')
+        [ "$FieldMapMagnitude" != NONE ] || FieldMapMagnitude=""
+        [ "$FieldMapPhase" != NONE ] || FieldMapPhase=""
+
+        SessionInitWorldMat=""
         if [ -n "$OrigInitWorldMat" ] ; then
-            InitWorldMat="${StudyFolder}/${Subject}/RawData/$(echo $OrigInitWorldMat | cut -d '@' -f ${session} | sed -e 's/ //g')"
-            if [ ! -e "$InitWorldMat" ] ; then
-                echo "ERROR: cannot find $InitWorldMat"
+            SessionInitWorldMat="${StudyFolder}/${Subject}/RawData/$(echo $OrigInitWorldMat | cut -d '@' -f ${session} | sed -e 's/ //g')"
+            if [ ! -e "$SessionInitWorldMat" ] ; then
+                echo "ERROR: cannot find $SessionInitWorldMat"
                 exit 1
             fi
         fi
 
-        # Default patient positions to HFS if not specified
-        if [ -z "$TruePatientPosition" ] ; then
-            TruePatientPosition=HFS
-        fi
-        if [ -z "$ScannerPatientPosition" ] ; then
-            ScannerPatientPosition=HFS
-        fi
+        SessionTruePatientPosition=${SessionTruePatientPosition:-HFS}
+        SessionScannerPatientPosition=${SessionScannerPatientPosition:-HFS}
 
-        # Determine fMRI run list
         nSessionTasklist=$(echo $SessionTasklist | wc -w)
         fmrinumlist=""
         if [ -n "$fmriname" ] ; then
             j=1
             for i in $SessionTasklist; do
-                if [[ "$(remove_ext $i)" = "$fmriname" ]] ; then
+                if [[ "$(remove_ext $(basename $i))" = "$fmriname" ]] ; then
                     fmrinumlist="$j"
                 fi
                 j=$((j + 1))
@@ -281,59 +359,32 @@ for Subject in $Subjlist ; do
 
         for fmrinum in $fmrinumlist ; do
             fMRINameOrig=$(echo $SessionTasklist | cut -d " " -f $fmrinum)
-            UnwarpDir=$(echo $PhaseEncodinglist | cut -d " " -f $fmrinum)
+            UnwarpDir=$(echo $SessionPhaseEncodinglist | cut -d " " -f $fmrinum)
             fMRIName=$(basename $(remove_ext $fMRINameOrig))
-
             echo "    ${SCRIPT_NAME}: Processing fMRI: ${fMRIName}"
 
             fMRITimeSeries=$(imglob -extension "${StudyFolder}/${Subject}/RawData/${fMRIName}")
             fMRISBRef=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTaskreflist | cut -d " " -f $fmrinum)")
-
             if [[ "$fMRITimeSeries" = "" || "$fMRISBRef" = "" ]] ; then
                 echo "ERROR: cannot find fMRI runs for ${fMRIName}"
                 exit 1
             fi
 
-            # Distortion correction setup
             if [[ -n $SessionTopupPositive && -n $SessionTopupNegative ]] ; then
                 DistortionCorrection="TOPUP"
-
-                if [ -n "$(echo $SessionTopupNegative | cut -d " " -f $fmrinum)" ] ; then
-                    SpinEchoPhaseEncodeNegative=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupNegative | cut -d " " -f $fmrinum)")
-                else
-                    SpinEchoPhaseEncodeNegative=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupNegative | cut -d " " -f 1)")
-                fi
-
-                if [ -n "$(echo $SessionTopupPositive | cut -d " " -f $fmrinum)" ] ; then
-                    SpinEchoPhaseEncodePositive=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupPositive | cut -d " " -f $fmrinum)")
-                else
-                    SpinEchoPhaseEncodePositive=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupPositive | cut -d " " -f 1)")
-                fi
-
-                PhaseInputName="NONE"
-                MagnitudeInputName="NONE"
-                GEB0InputName="NONE"
+                SpinEchoPhaseEncodeNegative=$(se_image "$SessionTopupNegative")
+                SpinEchoPhaseEncodePositive=$(se_image "$SessionTopupPositive")
+                MagnitudeInputFile="NONE"
+                PhaseInputFile="NONE"
                 DeltaTE="NONE"
-                UseJacobian="${UseJacobian:-True}"
-
-                # Second SE Phase (optional)
+                RunUseJacobian="${UseJacobian:-TRUE}"
                 if [[ -n $SessionTopupPositive2 && -n $SessionTopupNegative2 ]] ; then
-                    if [ -n "$(echo $SessionTopupNegative2 | cut -d " " -f $fmrinum)" ] ; then
-                        SpinEchoPhaseEncodeNegative2=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupNegative2 | cut -d " " -f $fmrinum)")
-                    else
-                        SpinEchoPhaseEncodeNegative2=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupNegative2 | cut -d " " -f 1)")
-                    fi
-                    if [ -n "$(echo $SessionTopupPositive2 | cut -d " " -f $fmrinum)" ] ; then
-                        SpinEchoPhaseEncodePositive2=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupPositive2 | cut -d " " -f $fmrinum)")
-                    else
-                        SpinEchoPhaseEncodePositive2=$(imglob -extension "${StudyFolder}/${Subject}/RawData/$(echo $SessionTopupPositive2 | cut -d " " -f 1)")
-                    fi
+                    SpinEchoPhaseEncodeNegative2=$(se_image "$SessionTopupNegative2")
+                    SpinEchoPhaseEncodePositive2=$(se_image "$SessionTopupPositive2")
                 else
                     SpinEchoPhaseEncodeNegative2=NONE
                     SpinEchoPhaseEncodePositive2=NONE
                 fi
-
-                # Use T2w as a phase zero reference
                 if [[ $(imtest "${StudyFolder}/${Subject}/T2w/T2w") = 1 && "$UseT2wAsPhaseZero" = "TRUE" ]] ; then
                     SpinEchoPhaseEncodeZero="${StudyFolder}/${Subject}/T2w/T2w"
                     SpinEchoPhaseEncodeZeroFSBrainmask="${StudyFolder}/${Subject}/T2w/T2w_brainmask_fs"
@@ -341,118 +392,62 @@ for Subject in $Subjlist ; do
                     SpinEchoPhaseEncodeZero=NONE
                     SpinEchoPhaseEncodeZeroFSBrainmask=NONE
                 fi
-
-            elif [[ "$MagnitudeInputName" != "" && "$PhaseInputName" != "" ]] ; then
-
-                MagnitudeInputName="$(imglob -extension "${StudyFolder}/${Subject}/RawData/${MagnitudeInputName}")"
-                PhaseInputName="$(imglob -extension "${StudyFolder}/${Subject}/RawData/${PhaseInputName}")"
+            elif [[ -n "$FieldMapMagnitude" && -n "$FieldMapPhase" ]] ; then
                 DistortionCorrection="FIELDMAP"
+                MagnitudeInputFile="$(imglob -extension "${StudyFolder}/${Subject}/RawData/${FieldMapMagnitude}")"
+                PhaseInputFile="$(imglob -extension "${StudyFolder}/${Subject}/RawData/${FieldMapPhase}")"
                 DeltaTE="2.46" # 2.46ms for 3T, 1.02ms for 7T
-                GEB0InputName="NONE"
-                UseJacobian="${UseJacobian:-False}"
+                RunUseJacobian="${UseJacobian:-FALSE}"
                 SpinEchoPhaseEncodeNegative="NONE"
                 SpinEchoPhaseEncodePositive="NONE"
                 SpinEchoPhaseEncodeNegative2="NONE"
                 SpinEchoPhaseEncodePositive2="NONE"
                 SpinEchoPhaseEncodeZero="NONE"
                 SpinEchoPhaseEncodeZeroFSBrainmask="NONE"
-
             else
                 echo "ERROR: no fieldmap data supplied"
                 exit 1
             fi
 
-            # Gradient distortion correction
-            GradientDistortionCoeffs="NONE"
-            if [ -n "$Gradient" ] ; then
-                GradientDistortionCoeffs="${GradientDistortionCoeffsDIR}/coeff_${Gradient}.grad"
-            fi
-
-            # Establish queuing command
-            if [[ "${command_line_specified_run_local}" == "TRUE" || "$QUEUE" == "" ]] ; then
-                echo "About to locally run ${HCPPIPEDIR}/fMRIVolume/GenericfMRIVolumeProcessingPipeline.sh"
-                queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
-            else
-                echo "About to use fsl_sub to queue ${HCPPIPEDIR}/fMRIVolume/GenericfMRIVolumeProcessingPipeline.sh"
-                queuing_command=("$FSLDIR/bin/fsl_sub" -q "$QUEUE")
-            fi
-
-            # Override queuing for dry run
-            if [ "$DryRun" = "TRUE" ] ; then
-                queuing_command=(echo)
-            fi
-
-            "${queuing_command[@]}" "$HCPPIPEDIR"/fMRIVolume/GenericfMRIVolumeProcessingPipeline.sh \
-                --path="$StudyFolder" \
-                --subject="$Subject" \
-                --fmriname="$fMRIName" \
-                --fmritcs="$fMRITimeSeries" \
-                --fmriscout="$fMRISBRef" \
-                --SEPhaseNeg="$SpinEchoPhaseEncodeNegative" \
-                --SEPhasePos="$SpinEchoPhaseEncodePositive" \
-                --SEPhaseNeg2="$SpinEchoPhaseEncodeNegative2" \
-                --SEPhasePos2="$SpinEchoPhaseEncodePositive2" \
-                --SEPhaseZero="$SpinEchoPhaseEncodeZero" \
-                --SEPhaseZeroFSBrainmask="$SpinEchoPhaseEncodeZeroFSBrainmask" \
-                --fmapmag="$MagnitudeInputName" \
-                --fmapphase="$PhaseInputName" \
-                --fmapcombined="$GEB0InputName" \
-                --echospacing="$DwellTime" \
-                --echodiff="$DeltaTE" \
-                --unwarpdir="$UnwarpDir" \
-                --fmrires="$FinalfMRIResolution" \
-                --dcmethod="$DistortionCorrection" \
-                --gdcoeffs="$GradientDistortionCoeffs" \
-                --topupconfig="$TopupConfig" \
-                --biascorrection="$BiasCorrection" \
-                --usejacobian="$UseJacobian" \
-                --mctype="$MCType" \
-                --bbr-contrast="$BBRContrast" \
-                --wmprojabs="$FuncWMProjAbs" \
-                --initworldmat="$InitWorldMat" \
-                --scannerpatientposition="$ScannerPatientPosition" \
-                --truepatientposition="$TruePatientPosition" \
-                --species="$SPECIES" \
-                --brainscalefactor="$BrainScaleFactor" \
+            args=(
+                --path="$StudyFolder"
+                --subject="$Subject"
+                --fmriname="$fMRIName"
+                --fmritcs="$fMRITimeSeries"
+                --fmriscout="$fMRISBRef"
+                --SEPhaseNeg="$SpinEchoPhaseEncodeNegative"
+                --SEPhasePos="$SpinEchoPhaseEncodePositive"
+                --SEPhaseNeg2="$SpinEchoPhaseEncodeNegative2"
+                --SEPhasePos2="$SpinEchoPhaseEncodePositive2"
+                --SEPhaseZero="$SpinEchoPhaseEncodeZero"
+                --SEPhaseZeroFSBrainmask="$SpinEchoPhaseEncodeZeroFSBrainmask"
+                --fmapmag="$MagnitudeInputFile"
+                --fmapphase="$PhaseInputFile"
+                --echospacing="$SessionDwellTime"
+                --echodiff="$DeltaTE"
+                --unwarpdir="$UnwarpDir"
+                --fmrires="$FinalfMRIResolution"
+                --dcmethod="$DistortionCorrection"
+                --gdcoeffs="$GradientDistortionCoeffs"
+                --topupconfig="$TopupConfig"
+                --biascorrection="$BiasCorrection"
+                --usejacobian="$RunUseJacobian"
+                --mctype="$MCType"
+                --bbr-contrast="$BBRContrast"
+                --wmprojabs="$FuncWMProjAbs"
+                --initworldmat="$SessionInitWorldMat"
+                --scannerpatientposition="$SessionScannerPatientPosition"
+                --truepatientposition="$SessionTruePatientPosition"
+                --species="$SPECIES"
+                --brainscalefactor="$BrainScaleFactor"
                 --runmode="$RunMode"
+                )
+
+            "${queuing_command[@]}" "$HCPPIPEDIR"/fMRIVolume/GenericfMRIVolumeProcessingPipeline.sh "${args[@]}" || exit $?
 
             # The following lines are used for interactive debugging to set the positional parameters: $1 $2 $3 ...
-
-            echo "set -- --path=$StudyFolder \
-                --subject=$Subject \
-                --fmriname=$fMRIName \
-                --fmritcs=$fMRITimeSeries \
-                --fmriscout=$fMRISBRef \
-                --SEPhaseNeg=$SpinEchoPhaseEncodeNegative \
-                --SEPhasePos=$SpinEchoPhaseEncodePositive \
-                --SEPhaseNeg2=$SpinEchoPhaseEncodeNegative2 \
-                --SEPhasePos2=$SpinEchoPhaseEncodePositive2 \
-                --SEPhaseZero=$SpinEchoPhaseEncodeZero \
-                --SEPhaseZeroFSBrainmask=$SpinEchoPhaseEncodeZeroFSBrainmask \
-                --fmapmag=$MagnitudeInputName \
-                --fmapphase=$PhaseInputName \
-                --fmapcombined=$GEB0InputName \
-                --echospacing=$DwellTime \
-                --echodiff=$DeltaTE \
-                --unwarpdir=$UnwarpDir \
-                --fmrires=$FinalfMRIResolution \
-                --dcmethod=$DistortionCorrection \
-                --gdcoeffs=$GradientDistortionCoeffs \
-                --topupconfig=$TopupConfig \
-                --biascorrection=$BiasCorrection \
-                --usejacobian=$UseJacobian \
-                --mctype=$MCType \
-                --bbr-contrast=$BBRContrast \
-                --wmprojabs=$FuncWMProjAbs \
-                --initworldmat=$InitWorldMat \
-                --scannerpatientposition=$ScannerPatientPosition \
-                --truepatientposition=$TruePatientPosition \
-                --species=$SPECIES \
-                --brainscalefactor=$BrainScaleFactor \
-                --runmode=$RunMode"
-
+            echo "set -- ${args[*]}"
             echo ". ${EnvironmentScript}"
-
         done
     done
 done

@@ -1026,6 +1026,18 @@ if [ "$RunMode" -lt 2 ] ; then
 
 fi  # RunMode < 2 (end of GDC/MotionCorrection stage)
 
+# resumed at a later stage: the echo file names (the files were made by the earlier run)
+if [ "$RunMode" -ge 2 ] ; then
+    tcsEchoesOrig=();sctEchoesOrig=();tcsEchoesGdc=();sctEchoesGdc=();
+    for iEcho in $(seq 0 $((nEcho-1))) ; do
+        if [[ ${nEcho} -gt 1 ]]; then E="_E$(printf "%02d" "$iEcho")"; else E=""; fi
+        tcsEchoesOrig[iEcho]="${OrigTCSName}${E}"
+        sctEchoesOrig[iEcho]="${OrigScoutName}${E}"
+        tcsEchoesGdc[iEcho]="${NameOffMRI}_gdc${E}"
+        sctEchoesGdc[iEcho]="${ScoutName}_gdc${E}"
+    done
+fi
+
 # In longitudinal mode, the rest of this script re-runs the same code as in cross-sectional.
 # For that to function correctly, we need all relevant directories to
 # point to the longitudinal session.
@@ -1106,7 +1118,8 @@ if [ "$RunMode" -lt 3 ] ; then
             --scannerpatientposition=${ScannerPatientPosition} \
             --truepatientposition=${TruePatientPosition} \
             --initworldmat=${InitWorldMat} \
-            --species=${SPECIES}
+            --species=${SPECIES} \
+            --brainscalefactor=${BrainScaleFactor}
 
     else
         log_Msg "linking EPI distortion correction and T1 registration from ${fMRIReference}"
