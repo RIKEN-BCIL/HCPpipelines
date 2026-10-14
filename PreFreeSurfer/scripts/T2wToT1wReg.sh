@@ -64,6 +64,7 @@ OutputT1wImageBrain="$7"
 OutputT1wTransform="$8"
 OutputT2wImage="$9"
 OutputT2wTransform="${10}"
+BrainScaleFactor="${11:-1}"   # brain size relative to human: FLIRT with header scaling (flirt_scale.sh) unless 1
 
 T1wImageBrainFile=`basename "$T1wImageBrain"`
 
@@ -72,7 +73,17 @@ ${FSLDIR}/bin/imcp "$T1wImageBrain" "$WD"/"$T1wImageBrainFile"
 if [ "${T2wImage}" = "NONE" ] ; then
     log_Msg "Skipping T2w to T1w registration --- no T2w image."
 else
-    ${FSLDIR}/bin/epi_reg --epi="$T2wImageBrain" --t1="$T1wImage" --t1brain="$WD"/"$T1wImageBrainFile" --out="$WD"/T2w2T1w
+    if [ "$BrainScaleFactor" = 1 ] ; then
+        ${FSLDIR}/bin/epi_reg --epi="$T2wImageBrain" --t1="$T1wImage" --t1brain="$WD"/"$T1wImageBrainFile" --out="$WD"/T2w2T1w
+    else
+        # epi_reg's steps (FAST WM, initial FLIRT, BBR) with flirt_scale.sh - TH 2026
+        FLIRTS="${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor}"
+        ${FSLDIR}/bin/fast -o "$WD"/T2w2T1w_fast "$WD"/"$T1wImageBrainFile"
+        ${FSLDIR}/bin/fslmaths "$WD"/T2w2T1w_fast_pve_2 -thr 0.5 -bin "$WD"/T2w2T1w_fast_wmseg
+        ${FLIRTS} -in "$T2wImageBrain" -ref "$WD"/"$T1wImageBrainFile" -dof 6 -omat "$WD"/T2w2T1w_init.mat
+        ${FLIRTS} -in "$T2wImageBrain" -ref "$T1wImage" -dof 6 -cost bbr -wmseg "$WD"/T2w2T1w_fast_wmseg -init "$WD"/T2w2T1w_init.mat -omat "$WD"/T2w2T1w.mat -schedule ${FSLDIR}/etc/flirtsch/bbr.sch
+        ${FSLDIR}/bin/imrm "$WD"/T2w2T1w_fast_mixeltype "$WD"/T2w2T1w_fast_pve_0 "$WD"/T2w2T1w_fast_pve_1 "$WD"/T2w2T1w_fast_pve_2 "$WD"/T2w2T1w_fast_seg
+    fi
     ${FSLDIR}/bin/applywarp --rel --interp=spline --in="$T2wImage" --ref="$T1wImage" --premat="$WD"/T2w2T1w.mat --out="$WD"/T2w2T1w
     ${FSLDIR}/bin/fslmaths "$WD"/T2w2T1w -add 1 "$WD"/T2w2T1w -odt float
 fi

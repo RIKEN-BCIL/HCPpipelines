@@ -43,7 +43,7 @@ sumsform=0
 for ((i = 0; i < 12; ++i))
 do
   newsform+=("$(echo "${sform[$i]}" | awk '{printf "%.8f\n",$1*'$ScaleFactor'}')")
-  sumsform=$(echo "${sform[$i]}+${sumsform}" | bc -l)
+  sumsform=$(awk -v a="${sform[$i]}" -v b="${sumsform}" 'BEGIN{print (a<0?-a:a)+b}')   # awk: bc cannot read 1e-10
 done
 if [ "${sumsform}" = 0 ] ; then
   log_Err "No information in sform. Please correct input sform" 

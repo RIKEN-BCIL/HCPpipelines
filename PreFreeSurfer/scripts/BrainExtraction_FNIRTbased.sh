@@ -55,6 +55,8 @@ opts_AddOptional '--betfraction' 'BetFraction' 'float' 'fract 0 to 1' "0.3"
 
 opts_AddOptional '--species' 'SPECIES' 'string' 'species' "Human"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); FLIRT registrations scale the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -167,24 +169,24 @@ if [ "$SPECIES" != "Human" ] ; then
     if [[ $(imtest "$Input"_custom_brain) = 1 ]] ; then
       verbose_echo " ... linear registration using predefined brain to reference brain"
       fslmaths "$Reference2mm" -mas "$Reference2mmMask" "$WD"/ReferenceBrain
-      ${FSLDIR}/bin/flirt -interp spline -dof 12 -in "$Input"_custom_brain -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
+      ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 12 -in "$Input"_custom_brain -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
     elif [ ! -z "$BetOpts" ] ; then
       verbose_echo " ... initial BET with opts: $BetOpts"
       fslmaths "$Reference2mm" -mas "$Reference2mmMask" "$WD"/ReferenceBrain
       fslmaths "$Input" "$WD"/"$BaseName"
       ${FSLDIR}/bin/bet4animal "$WD"/"$BaseName" "$WD"/"$BaseName"_brain_initI $BetOpts     # "-c 48 56 51 -r 36" for A21051401
       verbose_echo " ... init linear registration to 2mm reference brain"
-      flirt -in "$WD"/"$BaseName"_brain_initI -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin_initI.mat -schedule $FSLDIR/etc/flirtsch/xyztrans.sch -o "$WD"/"$BaseName"_brain_initI_to_ReferenceBrain
+      ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in "$WD"/"$BaseName"_brain_initI -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin_initI.mat -schedule $FSLDIR/etc/flirtsch/xyztrans.sch -o "$WD"/"$BaseName"_brain_initI_to_ReferenceBrain
       convert_xfm -omat "$WD"/roughlin_initIinv.mat -inverse "$WD"/roughlin_initI.mat
       flirt -in "$Reference2mmMask" -ref "$WD"/"$BaseName" -applyxfm -init "$WD"/roughlin_initIinv.mat -o "$WD"/"$BaseName"_brain_initII_mask -interp nearestneighbour
       fslmaths "$WD"/"$BaseName" -mas "$WD"/"$BaseName"_brain_initII_mask "$WD"/"$BaseName"_brain_initII
       verbose_echo " ... tuned linear registration to 2mm reference brain"
-      flirt -in "$WD"/"$BaseName"_brain_initII -ref "$WD"/ReferenceBrain -dof 6 -omat "$WD"/roughlin_initII.mat -o "$WD"/"$BaseName"_brain_initII_to_ReferenceBrain -nosearch
+      ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in "$WD"/"$BaseName"_brain_initII -ref "$WD"/ReferenceBrain -dof 6 -omat "$WD"/roughlin_initII.mat -o "$WD"/"$BaseName"_brain_initII_to_ReferenceBrain -nosearch
       verbose_echo " ... tuned linear registration to reference"
-      flirt -in "$WD"/"$BaseName" -ref "$Reference2mm" -dof 12 -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch -init "$WD"/roughlin_initII.mat -inweight "$WD"/"$BaseName"_brain_initII -refweight "$Reference2mmMask"
+      ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in "$WD"/"$BaseName" -ref "$Reference2mm" -dof 12 -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch -init "$WD"/roughlin_initII.mat -inweight "$WD"/"$BaseName"_brain_initII -refweight "$Reference2mmMask"
     else
       verbose_echo " ... linear registration to reference"
-      ${FSLDIR}/bin/flirt -interp spline -dof 12 -in "$Input" -ref "$Reference" -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
+      ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 12 -in "$Input" -ref "$Reference" -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
     fi
     verbose_echo " ... non-linear registration to 2mm reference"
     ${FSLDIR}/bin/fnirt --in="$Input" --ref="$Reference2mm" --aff="$WD"/roughlin.mat --refmask="$Reference2mmMask" --fout="$WD"/str2standard.nii.gz --jout="$WD"/NonlinearRegJacobians.nii.gz --refout="$WD"/IntensityModulatedT1.nii.gz --iout="$WD"/"$BaseName"_to_MNI_nonlin.nii.gz --logout="$WD"/NonlinearReg.txt --intout="$WD"/NonlinearIntensities.nii.gz --cout="$WD"/NonlinearReg.nii.gz --config="$FNIRTConfig"
@@ -198,7 +200,7 @@ if [ "$SPECIES" != "Human" ] ; then
       fslmaths $Input -thr $(fslstats "$Input" -M | awk '{print $1*0.1}') -bin -fillh "$WD"/Inputmask
     fi
     verbose_echo " ... linear registration to 2mm reference"
-    ${FSLDIR}/bin/flirt -interp spline -dof 12 -in "$Input" -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
+    ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 12 -in "$Input" -ref "$WD"/ReferenceBrain -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
     verbose_echo " ... synthesize head volume"
     convert_xfm -omat "$WD"/roughlininv.mat -inverse "$WD"/roughlin.mat
     applywarp -i "$Reference" -r "$Input" --premat="$WD"/roughlininv.mat -o "$WD"/Reference2str.nii.gz
@@ -213,7 +215,7 @@ if [ "$SPECIES" != "Human" ] ; then
   fi
 else
   verbose_echo " ... linear registration to 2mm reference"
-  ${FSLDIR}/bin/flirt -interp spline -dof 12 -in "$Input" -ref "$Reference" -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 12 -in "$Input" -ref "$Reference" -omat "$WD"/roughlin.mat -out "$WD"/"$BaseName"_to_MNI_roughlin.nii.gz -nosearch
   verbose_echo " ... non-linear registration to 2mm reference"
   ${FSLDIR}/bin/fnirt --in="$Input" --ref="$Reference2mm" --aff="$WD"/roughlin.mat --refmask="$Reference2mmMask" --fout="$WD"/str2standard.nii.gz --jout="$WD"/NonlinearRegJacobians.nii.gz --refout="$WD"/IntensityModulatedT1.nii.gz --iout="$WD"/"$BaseName"_to_MNI_nonlin.nii.gz --logout="$WD"/NonlinearReg.txt --intout="$WD"/NonlinearIntensities.nii.gz --cout="$WD"/NonlinearReg.nii.gz --config="$FNIRTConfig"
 fi

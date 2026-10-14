@@ -73,6 +73,8 @@ opts_AddOptional '--initworldmat' 'InitWorldMat' 'matrix' "world matrix moving f
 
 opts_AddOptional '--species' 'SPECIES' 'string' "Species (default: Human)" "Human"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); the SBRef to SE FLIRT scales the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -536,9 +538,9 @@ if [[ $UnwarpDir = [xyij] ]] ; then
             ${FSLDIR}/bin/bet4animal ${WD}/SBRef ${WD}/SBRef_brain -m -z $betspecieslabel -c $centerx $centery $centerz -f 0.4
             ${FSLDIR}/bin/bet4animal ${WD}/PhaseTwo_gdc_one ${WD}/PhaseTwo_gdc_one_brain -m -z $betspecieslabel -c $centerx $centery $centerz -f 0.4
         fi
-        ${FSLDIR}/bin/flirt -dof 6 -interp spline -in ${WD}/SBRef_brain -ref ${WD}/PhaseTwo_gdc_one_brain -omat ${WD}/SBRef2PhaseTwo_gdc.mat -out ${WD}/SBRef2PhaseTwo_gdc -nosearch
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -dof 6 -interp spline -in ${WD}/SBRef_brain -ref ${WD}/PhaseTwo_gdc_one_brain -omat ${WD}/SBRef2PhaseTwo_gdc.mat -out ${WD}/SBRef2PhaseTwo_gdc -nosearch
     else
-        ${FSLDIR}/bin/flirt -dof 6 -interp spline -in ${WD}/SBRef -ref ${WD}/PhaseTwo_gdc_one -omat ${WD}/SBRef2PhaseTwo_gdc.mat -out ${WD}/SBRef2PhaseTwo_gdc
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -dof 6 -interp spline -in ${WD}/SBRef -ref ${WD}/PhaseTwo_gdc_one -omat ${WD}/SBRef2PhaseTwo_gdc.mat -out ${WD}/SBRef2PhaseTwo_gdc
     fi
     ${FSLDIR}/bin/convert_xfm -omat ${WD}/SBRef2WarpField.mat -concat ${WD}/MotionMatrix_${vnum}.mat ${WD}/SBRef2PhaseTwo_gdc.mat
     ${FSLDIR}/bin/convertwarp --relout --rel -r ${WD}/PhaseTwo_gdc_one --premat=${WD}/SBRef2WarpField.mat --warp1=${WD}/WarpField_${vnum} --out=${WD}/WarpField
@@ -571,9 +573,9 @@ elif [[ $UnwarpDir = [xyij]- || $UnwarpDir = -[xyij] ]] ; then
             ${FSLDIR}/bin/bet4animal ${WD}/SBRef ${WD}/SBRef_brain -m -z $betspecieslabel -c $centerx $centery $centerz -f 0.4
             ${FSLDIR}/bin/bet4animal ${WD}/PhaseOne_gdc_one ${WD}/PhaseOne_gdc_one_brain -m -z $betspecieslabel -c $centerx $centery $centerz -f 0.4
         fi
-        ${FSLDIR}/bin/flirt -dof 6 -interp spline -in ${WD}/SBRef_brain -ref ${WD}/PhaseOne_gdc_one_brain -omat ${WD}/SBRef2PhaseOne_gdc.mat -out ${WD}/SBRef2PhaseOne_gdc -nosearch
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -dof 6 -interp spline -in ${WD}/SBRef_brain -ref ${WD}/PhaseOne_gdc_one_brain -omat ${WD}/SBRef2PhaseOne_gdc.mat -out ${WD}/SBRef2PhaseOne_gdc -nosearch
     else
-        ${FSLDIR}/bin/flirt -dof 6 -interp spline -in ${WD}/SBRef -ref ${WD}/PhaseOne_gdc_one -omat ${WD}/SBRef2PhaseOne_gdc.mat -out ${WD}/SBRef2PhaseOne_gdc
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -dof 6 -interp spline -in ${WD}/SBRef -ref ${WD}/PhaseOne_gdc_one -omat ${WD}/SBRef2PhaseOne_gdc.mat -out ${WD}/SBRef2PhaseOne_gdc
     fi
     ${FSLDIR}/bin/convert_xfm -omat ${WD}/SBRef2WarpField.mat -concat ${WD}/MotionMatrix_${vnum}.mat ${WD}/SBRef2PhaseOne_gdc.mat
     ${FSLDIR}/bin/convertwarp --relout --rel -r ${WD}/PhaseOne_gdc_one --premat=${WD}/SBRef2WarpField.mat --warp1=${WD}/WarpField_${vnum} --out=${WD}/WarpField

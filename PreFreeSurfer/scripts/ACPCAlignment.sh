@@ -58,6 +58,8 @@ opts_AddOptional '--species' 'SPECIES' 'string' 'species' "Human"
 
 opts_AddOptional '--betbiasfieldcor' 'BetBiasFieldCor' 'TRUE/FALSE' "Indicates whether to correct bias field for BET (default: FALSE)" "FALSE"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); FLIRT registrations scale the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -146,7 +148,7 @@ fi
 if [[ "$SPECIES" != "Human" ]] && [ $(imtest ${CustomMask}) = 1 ] ; then
   verbose_echo " --> Cropping the FOV with custom mask"
   fslmaths "$Input" -mas "$CustomMask" "$Input"_custom_brain
-  ${FSLDIR}/bin/flirt -in "$Input"_custom_brain -ref "$WD"/ReferenceBrain -omat "$WD"/full2roi.mat -out "$WD"/robustroi_brain -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 6
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in "$Input"_custom_brain -ref "$WD"/ReferenceBrain -omat "$WD"/full2roi.mat -out "$WD"/robustroi_brain -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 6
   # Invert the matrix (to get ROI to full FOV)
   verbose_echo " --> Inverting the matrix"
   ${FSLDIR}/bin/convert_xfm -omat "$WD"/roi2full.mat -inverse "$WD"/full2roi.mat
@@ -162,13 +164,13 @@ fi
 
 if [[ "$SPECIES" != "Human" ]] && [ $(imtest ${CustomMask}) = 1 ] ; then
   verbose_echo " --> Using custom_mask for linear registration"
-  ${FSLDIR}/bin/flirt -interp spline -in "$WD"/robustroi_brain.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 12
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -in "$WD"/robustroi_brain.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 12
   if [ $(imtest "$Input"_dc_restore) = 1 ] ; then
     imrm  "$Input"_dc_restore
   fi
 elif [[ "$SPECIES" != "Human" ]] && [ $BrainExtract = EXVIVO ] ; then
   verbose_echo " --> Run EXVIVO brain registration using ReferenceBrain"
-  ${FSLDIR}/bin/flirt -interp spline -in "$WD"/robustroi.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -in "$WD"/robustroi.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30
 elif [[ "$SPECIES" != "Human" ]] && [ $BrainExtract = INVIVO ] ; then
   isopixdim=$(fslval "$Reference2mm" pixdim1)
   #flirt -in "$WD"/robustroi.nii.gz -ref "$WD"/robustroi.nii.gz -applyisoxfm $isopixdim -o "$WD"/robustroi2mm.nii.gz -interp sinc
@@ -187,12 +189,12 @@ elif [[ "$SPECIES" != "Human" ]] && [ $BrainExtract = INVIVO ] ; then
   verbose_echo " --> Run initial BET with options: -m -r $BetRadius -c $centerx $centery $centerz -f $BetFraction -z $betspecieslabel $BC"
   ${FSLDIR}/bin/bet4animal "$WD"/robustroi.nii.gz "$WD"/robustroi_brain -m -r $BetRadius -c $centerx $centery $centerz -f $BetFraction -z $betspecieslabel $BC
   verbose_echo " --> Registering brain extracted image to MNI152 (12 DOF)"
-  ${FSLDIR}/bin/flirt -interp spline -in "$WD"/robustroi_brain.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std_init.mat -out "$WD"/acpc_final_init.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 6
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -in "$WD"/robustroi_brain.nii.gz -ref "$WD"/ReferenceBrain -omat "$WD"/roi2std_init.mat -out "$WD"/acpc_final_init.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30 -dof 6
   verbose_echo " --> Registering cropped image to MNI152 (12 DOF)"
-  ${FSLDIR}/bin/flirt -interp spline -in "$WD"/robustroi.nii.gz -ref "$WD"/Reference -init "$WD"/roi2std_init.mat -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -nosearch -dof 12 # -inweight "$WD"/robustroi_brain_mask -refweight "$Reference2mmMask" - 0609 did not work with these inweight & refweight
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -in "$WD"/robustroi.nii.gz -ref "$WD"/Reference -init "$WD"/roi2std_init.mat -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -nosearch -dof 12 # -inweight "$WD"/robustroi_brain_mask -refweight "$Reference2mmMask" - 0609 did not work with these inweight & refweight
 else              # NONE 
   verbose_echo " --> Registering cropped image to MNI152 (12 DOF)"
-  ${FSLDIR}/bin/flirt -interp spline -in "$WD"/robustroi.nii.gz -ref "$Reference" -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30
+  ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -in "$WD"/robustroi.nii.gz -ref "$Reference" -omat "$WD"/roi2std.mat -out "$WD"/acpc_final.nii.gz -searchrx -30 30 -searchry -30 30 -searchrz -30 30
 fi
 
 verbose_echo " --> Getting a 6 DOF approximation"

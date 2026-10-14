@@ -122,6 +122,8 @@ opts_AddOptional '--species' 'SPECIES' 'string' "Species (default: Human)" "Huma
 
 opts_AddOptional '--usejacobian' 'UseJacobian' 'true or false' "Use jacobian"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); FLIRT registrations scale the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -332,6 +334,7 @@ case $DistortionCorrection in
         # Use topup to distortion correct the scout scans
         #    using a blip-reversed SE pair "fieldmap" sequence
         ${HCPPIPEDIR_Global}/TopupPreprocessingAll.sh \
+            --brainscalefactor=${BrainScaleFactor} \
             --workingdir=${WD}/FieldMap \
             --phaseone=${SpinEchoPhaseEncodeNegative} \
             --phasetwo=${SpinEchoPhaseEncodePositive} \
@@ -415,12 +418,12 @@ for TXw in $Modalities ; do
         ${FIELDMAP_METHOD_OPT} | ${SIEMENS_METHOD_OPT} | ${GE_HEALTHCARE_LEGACY_METHOD_OPT} | ${GE_HEALTHCARE_METHOD_OPT} | ${PHILIPS_METHOD_OPT})
             ${FSLDIR}/bin/applywarp --rel --interp=spline -i ${WD}/Magnitude -r ${WD}/Magnitude -w ${WD}/FieldMap_Warp${TXw}.nii.gz -o ${WD}/Magnitude_warpped${TXw}
             if [[ "$SPECIES" != *Marmoset* ]] ; then
-                ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw} -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}.mat -searchrx -30 30 -searchry -30 30 -searchrz -30 30
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw} -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}.mat -searchrx -30 30 -searchry -30 30 -searchrz -30 30
             else            
                 ${CARET7DIR}/wb_command -convert-affine -from-world ${FSLDIR}/etc/flirtsch/ident.mat -to-flirt ${WD}/Fieldmap2${TXw}.mat ${WD}/Magnitude.nii.gz ${WD}/../../${TXw}/${TXw}.nii.gz
                 ${FSLDIR}/bin/convert_xfm -omat ${WD}/Fieldmap2${TXwImageBasename}_init.mat -concat ${WD}/../../${TXw}/xfms/acpc.mat ${WD}/Fieldmap2${TXw}.mat
                 ${FSLDIR}/bin/flirt -in  ${WD}/Magnitude_warpped${TXw} -ref ${TXwImage} -applyxfm -init ${WD}/Fieldmap2${TXwImageBasename}_init.mat -interp spline -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init
-                ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}_tmp.mat -finesearch 2
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}_tmp.mat -finesearch 2
                 ${FSLDIR}/bin/convert_xfm -omat ${WD}/Fieldmap2${TXwImageBasename}.mat -concat ${WD}/Fieldmap2${TXwImageBasename}_tmp.mat  ${WD}/Fieldmap2${TXwImageBasename}_init.mat
                 rm -f ${WD}/Fieldmap2${TXwImageBasename}_tmp.mat                        
             fi
@@ -429,7 +432,7 @@ for TXw in $Modalities ; do
         ${SPIN_ECHO_METHOD_OPT})
             if [[ ! $SPECIES == *Marmoset* ]] ; then
                 ${FSLDIR}/bin/applywarp --rel --interp=spline -i ${WD}/Magnitude_brain -r ${WD}/Magnitude_brain -w ${WD}/FieldMap_Warp${TXw}.nii.gz -o ${WD}/Magnitude_brain_warpped${TXw}
-                ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/Magnitude_brain_warpped${TXw} -ref ${TXwImageBrain} -out ${WD}/Magnitude_brain_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}.mat -searchrx -30 30 -searchry -30 30 -searchrz -30 30
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 6 -in ${WD}/Magnitude_brain_warpped${TXw} -ref ${TXwImageBrain} -out ${WD}/Magnitude_brain_warpped${TXw}2${TXwImageBasename} -omat ${WD}/Fieldmap2${TXwImageBasename}.mat -searchrx -30 30 -searchry -30 30 -searchrz -30 30
             else  # Marmoset data does not work well for BET-based brain extraction, thus start from the head image and scanner coordinates
                 ${FSLDIR}/bin/applywarp --rel --interp=spline -i ${WD}/Magnitude -r ${WD}/Magnitude -w ${WD}/FieldMap_Warp${TXw}.nii.gz -o ${WD}/Magnitude_warpped${TXw}
                 # Register fieldmap to ACPC space assuming that head is not much moving during scans between SEfield and structure
@@ -442,14 +445,14 @@ for TXw in $Modalities ; do
                 ${FSLDIR}/bin/fslmaths ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -mas ${WD}/${TXw}_acpc_brain_mask_dil ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain
 
                 # Register fieldmap magnitude (head) to structure
-                ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_TMP1 -omat ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat -nosearch
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_TMP1 -omat ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat -nosearch
 
-                ${FSLDIR}/bin/flirt -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat $Cost | head -1 | cut -f1 -d' ' >  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
-                ${FSLDIR}/bin/flirt -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat $Cost | head -1 | cut -f1 -d' ' >  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP1.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
                 # Register fieldmap magnitude (brain) to structure
-                ${FSLDIR}/bin/flirt -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_TMP2 -omat ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat -nosearch $Cost $Schedule
-                ${FSLDIR}/bin/flirt -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
-                ${FSLDIR}/bin/flirt -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 6 -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -out ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_TMP2 -omat ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat -nosearch $Cost $Schedule
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init -ref ${TXwImage} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
+                ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_init_brain -ref ${TXwImageBrain} -schedule $FSLDIR/etc/flirtsch/measurecost1.sch -init ${WD}/Fieldmap2${TXwImageBasename}_TMP2.mat $Cost | head -1 | cut -f1 -d' ' >>  ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt
                 # Find smaller mincost registration matrix between those for brain and head and use it to concat matrices
                 MinCost=($(cat ${WD}/Magnitude_warpped${TXw}2${TXwImageBasename}_cost.txt))
                 if [[ $(echo "${MinCost[1]} < ${MinCost[3]}" | bc ) == 1 ]] ; then
@@ -529,7 +532,12 @@ else
     # Main registration: between corrected T2w and corrected T1w
     verbose_echo "      ... Corrected T2w to T1w"
     if [ "$SPECIES" != "Human" ] ; then
-        ${FSLDIR}/bin/epi_reg --epi=${WD}/${T2wImageBasename}_restore_brain --t1=${WD}/${T1wImageBasename}_restore --t1brain=${WD}/${T1wImageBasename}_restore_brain --out=${WD}/T2w2T1w/T2w_reg  
+        # epi_reg's steps (FAST WM, initial FLIRT, BBR) with flirt_scale.sh - TH 2026
+        ${FSLDIR}/bin/fast -o ${WD}/T2w2T1w/T2w_reg_fast ${WD}/${T1wImageBasename}_restore_brain
+        ${FSLDIR}/bin/fslmaths ${WD}/T2w2T1w/T2w_reg_fast_pve_2 -thr 0.5 -bin ${WD}/T2w2T1w/T2w_reg_fast_wmseg
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/${T2wImageBasename}_restore_brain -ref ${WD}/${T1wImageBasename}_restore_brain -dof 6 -omat ${WD}/T2w2T1w/T2w_reg_init.mat
+        ${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -in ${WD}/${T2wImageBasename}_restore_brain -ref ${WD}/${T1wImageBasename}_restore -dof 6 -cost bbr -wmseg ${WD}/T2w2T1w/T2w_reg_fast_wmseg -init ${WD}/T2w2T1w/T2w_reg_init.mat -omat ${WD}/T2w2T1w/T2w_reg.mat -schedule ${FSLDIR}/etc/flirtsch/bbr.sch
+        ${FSLDIR}/bin/imrm ${WD}/T2w2T1w/T2w_reg_fast_mixeltype ${WD}/T2w2T1w/T2w_reg_fast_pve_0 ${WD}/T2w2T1w/T2w_reg_fast_pve_1 ${WD}/T2w2T1w/T2w_reg_fast_pve_2 ${WD}/T2w2T1w/T2w_reg_fast_seg
     else
         ${FSLDIR}/bin/epi_reg --epi=${WD}/${T2wImageBrainBasename} --t1=${WD}/${T1wImageBasename} --t1brain=${WD}/${T1wImageBrainBasename} --out=${WD}/T2w2T1w/T2w_reg
     fi

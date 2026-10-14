@@ -67,6 +67,8 @@ opts_AddOptional '--ref2mmmask' 'Reference2mmMask' 'mask' 'reference 2mm brain m
 
 opts_AddOptional '--fnirtconfig' 'FNIRTConfig' 'file' 'FNIRT configuration file' "${HCPPIPEDIR_Config}/T1_2_MNI152_2mm.cnf"
 
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); FLIRT registrations scale the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -104,7 +106,7 @@ echo " " >> $WD/xfms/log.txt
 
 # Linear then non-linear registration to MNI
 verbose_echo " --> Linear then non-linear registration to MNI"
-${FSLDIR}/bin/flirt -interp spline -dof 12 -in ${T1wRestoreBrain} -ref ${ReferenceBrain} -omat ${WD}/xfms/acpc2MNILinear.mat -out ${WD}/xfms/${T1wRestoreBrainBasename}_to_MNILinear
+${HCPPIPEDIR_Global}/flirt_scale.sh --bothscale=${BrainScaleFactor} -interp spline -dof 12 -in ${T1wRestoreBrain} -ref ${ReferenceBrain} -omat ${WD}/xfms/acpc2MNILinear.mat -out ${WD}/xfms/${T1wRestoreBrainBasename}_to_MNILinear
 
 ${FSLDIR}/bin/fnirt --in=${T1wRestore} --ref=${Reference2mm} --aff=${WD}/xfms/acpc2MNILinear.mat --refmask=${Reference2mmMask} --fout=${OutputTransform} --jout=${WD}/xfms/NonlinearRegJacobians.nii.gz --refout=${WD}/xfms/IntensityModulatedT1.nii.gz --iout=${WD}/xfms/2mmReg.nii.gz --logout=${WD}/xfms/NonlinearReg.txt --intout=${WD}/xfms/NonlinearIntensities.nii.gz --cout=${WD}/xfms/NonlinearReg.nii.gz --config=${FNIRTConfig}
 

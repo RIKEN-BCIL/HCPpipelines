@@ -298,6 +298,8 @@ opts_AddOptional '--betbiasfieldcor' 'BetBiasFieldCor' 'TRUE/FALSE' "Indicates w
 # ------------------------------------------------------------------------------
 #  Parse Arugments
 # ------------------------------------------------------------------------------
+opts_AddOptional '--brainscalefactor' 'BrainScaleFactor' 'number' "brain size relative to human (SetUpSPECIES.sh); FLIRT registrations scale the image headers by it (flirt_scale.sh). 1 = plain flirt" "1"
+
 opts_ParseArguments "$@"
 
 if ((pipedirguessed))
@@ -647,6 +649,7 @@ if [ "$CustomBrain" = "NONE" ] ; then
                 mkdir -p ${TXwFolder}/Average${TXw}Images
                 log_Msg "PERFORMING SIMPLE AVERAGING"
                 ${RUN} ${HCPPIPEDIR_PreFS}/AnatomicalAverage.sh \
+                    --brainscalefactor="$BrainScaleFactor" \
                     --output="${TXwFolder}/${TXwImage}" \
                     --standard-image="${TXwTemplate}" \
                     --standard-mask="${TemplateMask}" \
@@ -698,6 +701,7 @@ if [ "$CustomBrain" = "NONE" ] ; then
             log_Msg "mkdir -p ${TXwFolder}/ACPCAlignment"
             mkdir -p ${TXwFolder}/ACPCAlignment
             ${RUN} ${HCPPIPEDIR_PreFS}/ACPCAlignment.sh \
+                --brainscalefactor="$BrainScaleFactor" \
                 --workingdir=${TXwFolder}/ACPCAlignment \
                 --in=${TXwFolder}/${TXwImage} \
                 --ref=${TXwTemplate} \
@@ -726,6 +730,7 @@ if [ "$CustomBrain" = "NONE" ] ; then
             log_Msg "mkdir -p ${TXwFolder}/BrainExtraction_FNIRTbased"
             mkdir -p ${TXwFolder}/BrainExtraction_FNIRTbased
             ${RUN} ${HCPPIPEDIR_PreFS}/BrainExtraction_FNIRTbased.sh \
+                --brainscalefactor="$BrainScaleFactor" \
                 --workingdir=${TXwFolder}/BrainExtraction_FNIRTbased \
                 --in=${TXwFolder}/${TXwImage}_acpc \
                 --ref=${TXwTemplate} \
@@ -773,6 +778,7 @@ if [ "$CustomBrain" = "NONE" ] ; then
                 mkdir -p ${wdir}
 
                 ${RUN} ${HCPPIPEDIR_PreFS}/T2wToT1wDistortionCorrectAndReg.sh \
+                    --brainscalefactor="$BrainScaleFactor" \
                     --workingdir=${wdir} \
                     --t1=${T1wFolder}/${T1wImage}_acpc \
                     --t1brain=${T1wFolder}/${T1wImage}_acpc_brain \
@@ -831,7 +837,8 @@ if [ "$CustomBrain" = "NONE" ] ; then
                     ${T1wFolder}/${T1wImage}_acpc_dc_brain \
                     ${T1wFolder}/xfms/${T1wImage}_dc \
                     ${T1wFolder}/${T2wImage}_acpc_dc \
-                    ${T1wFolder}/xfms/${T2wImage}_reg_dc
+                    ${T1wFolder}/xfms/${T2wImage}_reg_dc \
+                    ${BrainScaleFactor}
 
         esac
 
@@ -976,6 +983,7 @@ if [ "$RunMode" -lt 6 ]; then
     echo "Template2mmMask: ${Template2mmMask}" >>  ${AtlasSpaceFolder}/TemplateInfo.txt
 
     ${RUN} ${HCPPIPEDIR_PreFS}/AtlasRegistrationToMNI152_FLIRTandFNIRT.sh \
+        --brainscalefactor="$BrainScaleFactor" \
         --workingdir=${AtlasSpaceFolder} \
         --t1=${T1wFolder}/${T1wImage}_acpc_dc \
         --t1rest=${T1wFolder}/${T1wImage}_acpc_dc_restore \
