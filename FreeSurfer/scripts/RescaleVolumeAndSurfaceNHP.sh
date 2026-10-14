@@ -60,6 +60,8 @@ mkdir -p ${mridir}/transforms
 mkdir -p ${mridir}/orig
 mkdir -p ${surfdir}
 mkdir -p ${labeldir}
+# keep the recon-all scripts dir (build-stamp.txt is read by PostFreeSurfer to tell the FreeSurfer version)
+cp -rp "$SubjectDIR"/"$SubjectID""$ScaleSuffix"/scripts "$SubjectDIR"/"$SubjectID"/
 cp $ScaleVolumeTransform ${mridir}/transforms/real2fs.world.mat 
 ScaleVolumeTransformRoot=${mridir}/transforms/real2fs
 ScaleFactor=$(cat ${ScaleVolumeTransformRoot}.world.mat | awk 'NR==1 {print $1}')
@@ -83,12 +85,17 @@ ${HCPPIPEDIR}/global/scripts/ScaleVolumeNHP.sh ${scaledmridir}/orig/001.nii.gz $
 
 # test difference between current PreFS and FS volumes
 mri_convert ${mridir}/rawavg.mgz ${mridir}/orig/rawavg.nii.gz
-fslmaths ${mridir}/orig/RescaledT1w.nii.gz -sub ${mridir}/orig/rawavg.nii.gz -abs ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz
-absdiff=$(fslstats ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz -m -p 50)
-echo $absdiff >  ${mridir}/orig/absdiff_RescaledT1w-rawavg.txt
-imrm ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz
-log_Msg "absolute diff btw rescaled T1w (RescaledT1w) and native T1w (rawavg): $absdiff (mean and median)"
-log_Msg "If the absdiff is too large, something is wrong and you need to correct it"
+# QC only: the FS input can have another grid than the current T1w (e.g. an older FS6 subject), then skip - TH 2026
+if [ "$(fslinfo ${mridir}/orig/RescaledT1w.nii.gz | awk '/^dim[123]/{printf $2" "}')" = "$(fslinfo ${mridir}/orig/rawavg.nii.gz | awk '/^dim[123]/{printf $2" "}')" ] ; then
+	fslmaths ${mridir}/orig/RescaledT1w.nii.gz -sub ${mridir}/orig/rawavg.nii.gz -abs ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz
+	absdiff=$(fslstats ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz -m -p 50)
+	echo $absdiff >  ${mridir}/orig/absdiff_RescaledT1w-rawavg.txt
+	imrm ${mridir}/orig/absdiff_RescaledT1w-rawavg.nii.gz
+	log_Msg "absolute diff btw rescaled T1w (RescaledT1w) and native T1w (rawavg): $absdiff (mean and median)"
+	log_Msg "If the absdiff is too large, something is wrong and you need to correct it"
+else
+	log_Warn "the FS input (orig/001.mgz) and the current T1w have different grids; skipping the absdiff QC"
+fi
 
 
 # ----------------------------------------------------------------------

@@ -156,11 +156,11 @@ opts_AddOptional '--processing-mode' 'ProcessingMode' 'HCPStyleData or LegacySty
 # NHP options
 opts_AddMandatory '--species' 'Species' 'Human|Chimp|MacaqueCyno|MacaqueRhesus|MacaqueSnow|NightMonkey|Marmoset' "Species type (required).  Controls species-specific processing parameters"
 
-opts_AddOptional '--runmode' 'RunMode' 'Default|FSinit|FSbrainseg|FSsurfinit|FShires|FSFinish' "specify from which step to resume the processing instead of starting from the beginning. Value must be one of: Default, FSinit, FSbrainseg, FSsurfinit, FShires, FSFinish (default: Default)" "Default"
+opts_AddOptional '--runmode' 'RunMode' 'Default|FSinit|FSbrainseg|FSsurfinit|FShires|FSFinish' "specify from which step to resume the processing instead of starting from the beginning. Value must be one of: Default, FSinit, FSbrainseg, FSsurfinit, FShires, FSFinish (default: Default).  With FS7, FShires re-places the white surface (with --high-myelin if given) before the pial, reusing wm.mgz, ?h.orig and ?h.sphere.reg, so that brain.finalsurfs.edit.mgz/aseg.presurf.edit.mgz edits and the high-myelin correction reach white (e.g. to apply --high-myelin to an FS6 subject with manual wm.mgz edits or to an FS7 subject made without it; the previous surfaces are kept in surf/pre_highmyelin).  It works on <subject>_scaled when present, otherwise on the finished native-space subject (edits then in native space).  wm.edit.mgz edits need FSsurfinit." "Default"
 
 opts_AddMandatory '--scale-factor' 'ScaleFactor' 'number' "Brain scale factor for NHP processing (recommended value is BrainScaleFactor in SetUpSPECIES.sh).  Controls volume rescaling for FreeSurfer and some derived parameters in SetUpFSNHP.sh."
 
-opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "Enable high-myelin white-surface correction (FS7 '-hires native' only).  Value is the HighMyelinFactor passed to recon-all.v7.hiresNHP (-high-myelin), between 0 (border closer to white) and 1 (closer to cortical gm); HCP human default is 0.3.  In heavily myelinated cortex the low GM/WM contrast lets the white surface overshoot outward; this lowers the border value inside the species ?h.high-myelin.label (--alt-border-low) to pull it back.  The label directory is taken from HighMyelinLabelDir in SetUpFSNHP.sh (species label on the fsaverage ico7 frame, mapped to the subject via ?h.sphere.reg).  'NONE' (default) disables it.  Has no effect under FS6/conf2hiresNHP (which has no high-myelin support)." "NONE"
+opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "Enable high-myelin white-surface correction (FS7 '-hires native' only).  Value is the HighMyelinFactor passed to recon-all.v7.hiresNHP (-high-myelin), between 0 (border closer to white) and 1 (closer to cortical gm); HCP human default is 0.3.  In heavily myelinated cortex the low GM/WM contrast lets the white surface overshoot outward; this lowers the border value inside the species ?h.high-myelin.label (--alt-border-low) to pull it back.  The label directory is taken from HighMyelinLabelDir in SetUpFSNHP.sh (species label on the fsaverage ico7 frame, mapped to the subject via ?h.sphere.reg).  'NONE' (default) disables it; 'AUTO' uses the recommended species factor HighMyelinFactor of SetUpFSNHP.sh (0.3; Chimp 0.10; none for Rat).  Has no effect under FS6 (no high-myelin support)." "NONE"
 
 opts_ParseArguments "$@"
 
@@ -509,7 +509,7 @@ case "$RunMode" in
 	FShires)
 		RunMode=4
 		;;
-	FSfinish)
+	FSfinish|FSFinish)
 		RunMode=5
 		;;
 	*)
@@ -518,6 +518,14 @@ case "$RunMode" in
 		;;
 esac
 
+StartRunMode=$RunMode
+# FS6 -conf2hires subject? The marker may be only in the native or only in the scaled subject (conf2hires ran
+# before or after the rescale), so look in both before the scaled copy replaces the native one
+HadConf2Hires=0
+if [[ -e "$SubjectDIR"/"$SubjectID"/scripts/DoConf2Hires || -e "$SubjectDIR"/"$SubjectID"_scaled/scripts/DoConf2Hires ]] ; then
+	HadConf2Hires=1
+fi
+NativeRerun=0   # 1: re-placing surfaces of a finished subject whose scaled copy is gone, in native space
 if ((! existing_subject)) ; then
 
 	# If --existing-subject is NOT set, AND PostFreeSurfer has been run, then
@@ -528,9 +536,26 @@ if ((! existing_subject)) ; then
 		imrm ${SubjectDIR}/xfms/${OutputOrigT2wToT1w}
 	fi
 else
-	if [ -e "$SubjectDIR"/"$SubjectID"_scaled ] ; then
-		rm -rf "$SubjectDIR"/"$SubjectID"
-		mv "$SubjectDIR"/"$SubjectID"_scaled "$SubjectDIR"/"$SubjectID"
+	# Resuming before FSfinish works on the scaled subject, which is rescaled again after the hires stage:
+	#  - <subject>_scaled exists: the subject was finished (rescaled); go back to the scaled copy
+	#  - no <subject>_scaled and no mri/transforms/real2fs.world.mat: FS stopped before the rescale, so the
+	#    subject itself is still scaled (requires the PreFreeSurfer-side xfms/real2fs.world.mat of this pipeline)
+	#  - no <subject>_scaled but mri/transforms/real2fs.world.mat: a finished native-space subject whose scaled copy
+	#    is gone; only FShires can work on it (in native space, without the rescale)
+	# FSfinish has no rescale step, so it must keep the finished (native-space) subject
+	if [ "$RunMode" -lt 5 ] ; then
+		if [ -e "$SubjectDIR"/"$SubjectID"_scaled ] ; then
+			rm -rf "$SubjectDIR"/"$SubjectID"
+			mv "$SubjectDIR"/"$SubjectID"_scaled "$SubjectDIR"/"$SubjectID"
+		elif [ -e "$SubjectDIR"/"$SubjectID"/mri/transforms/real2fs.world.mat ] ; then
+			if [ "$RunMode" -ne 4 ] ; then
+				log_Err_Abort "$SubjectDIR/${SubjectID}_scaled not found: a finished subject without its scaled copy can only be resumed with --runmode=FShires"
+			fi
+			NativeRerun=1
+			log_Msg "$SubjectDIR/${SubjectID}_scaled not found: re-placing the surfaces of the finished subject in native space (no rescale)"
+		elif [ ! -e "$SubjectDIR"/xfms/real2fs.world.mat ] ; then
+			log_Err_Abort "$SubjectDIR/$SubjectID was not made by this pipeline (no ${SubjectID}_scaled, mri/transforms/real2fs.world.mat or xfms/real2fs.world.mat)"
+		fi
 	fi
 	if [ `imtest ${SubjectDIR}/xfms/${OutputOrigT2wToT1w}` = 1 ] ; then
 		if [ $(dirname $(dirname "$SubjectDIR"))/"$SubjectID"/T1w/T1w_acpc_dc_restore.nii.gz -nt $(dirname $(dirname "$SubjectDIR"))/"$SubjectID"/T1w/T1w_acpc_dc_restore_scaled.nii.gz ] ; then
@@ -556,13 +581,26 @@ fi
 # initial conform of orig.mgz) and do NOT use -conf2hires; the two are mutually exclusive and
 # the native hires pial is created with -pial/-T2pial in the fifth stage below. For FS6 keep
 # the legacy -conf2hires step. - TH
+# A subject made with FS6 -conf2hires (scripts/DoConf2Hires; FS volumes conformed at 1mm in the scaled space, surfaces
+# placed on the hires input) keeps that route with FS7: recon-all.v7.hiresNHP -conf2hires runs conf2hiresNHPfs7
+# (mris_place_surface, --high-myelin), so that e.g. a human FS6 subject is not re-placed on its 1mm volumes. - TH 2026
+UseC2H=0
+if ((HIRES_NATIVE)) && ((existing_subject)) && ((HadConf2Hires)) ; then
+	UseC2H=1
+	log_Msg "FS6 -conf2hires subject (scripts/DoConf2Hires): FS7 surfaces by conf2hiresNHPfs7"
+	mkdir -p "$SubjectDIR"/"$SubjectID"/scripts
+	touch "$SubjectDIR"/"$SubjectID"/scripts/DoConf2Hires
+fi
 conf2hiresflag=""
 pialflag=""
-if ((HIRES_NATIVE)); then
+if ((HIRES_NATIVE)) && [[ -n "${FS7_MaxThickness:-}" ]]; then
+	recon_all_cmd+=(-max-thickness "$FS7_MaxThickness")   # species max thickness (SetUpFSNHP.sh)
+fi
+if ((HIRES_NATIVE)) && ((! UseC2H)); then
 	recon_all_cmd+=(-hires)
-	conf2hires=0            # mutually exclusive with -hires; disable the conf2hiresNHP step
+	conf2hires=0            # mutually exclusive with -hires; disable the conf2hires step
 	pialflag="-pial"        # FS7 native pial placement (DoPialSurfs); refined by -T2pial
-elif ((conf2hires)); then
+elif ((UseC2H)) || ((conf2hires)); then
 	conf2hiresflag="-conf2hires"
 fi
 
@@ -570,12 +608,19 @@ fi
 # reduced GM/WM contrast lets the white surface overshoot outward; -high-myelin lowers the border
 # value inside ?h.high-myelin.label (--alt-border-low) to pull it back. The label is the species
 # one (HighMyelinLabelDir from SetUpFSNHP, on the fsaverage ico7 frame), mapped to the subject via
-# ?h.sphere.reg. Added to the base recon_all_cmd so recon-all picks it up at the white stage.
+# ?h.sphere.reg. Passed only to the recon-all calls that place the white surface (after -surfreg):
+# recon-all maps the label whenever -high-myelin is given, which fails before ?h.sphere.reg exists.
+# --high-myelin=AUTO: species default from SetUpFSNHP.sh (FS7+ only)
+if [[ "${HighMyelin}" == "AUTO" ]]; then
+	if ((HIRES_NATIVE)); then HighMyelin="${HighMyelinFactor:-NONE}"; else HighMyelin="NONE"; fi
+	log_Msg "--high-myelin=AUTO -> ${HighMyelin}"
+fi
+high_myelin_args=()
 if [[ -n "${HighMyelin}" && "${HighMyelin}" != "NONE" ]]; then
 	if ((HIRES_NATIVE)); then
-		recon_all_cmd+=(-high-myelin "$HighMyelin")
+		high_myelin_args+=(-high-myelin "$HighMyelin")
 		if [[ -n "${HighMyelinLabelDir:-}" ]]; then
-			recon_all_cmd+=(-high-myelin-label-dir "$HighMyelinLabelDir")
+			high_myelin_args+=(-high-myelin-label-dir "$HighMyelinLabelDir")
 		fi
 		log_Msg "High-myelin correction enabled: factor=${HighMyelin} label-dir=${HighMyelinLabelDir:-<human fsaverage>}"
 	else
@@ -656,7 +701,25 @@ fi
 if ((t1wdivflair)) ; then
 	c2hxopts+=" --T1wDivFLAIR"
 fi
-if [ -n "${c2hxopts:-}" ] ; then
+if ((HIRES_NATIVE)) ; then
+	# FS7+: conf2hiresNHPfs7 and the -hires stream take the FS7_* settings of SetUpFSNHP.sh
+	c2hxopts=""
+	[ -n "${FS7_T1normSigma:-}" ] && c2hxopts+=" --t1norm-sigma ${FS7_T1normSigma}"
+	[ -n "${FS7_T2normSigma:-}" ] && c2hxopts+=" --t2norm-sigma ${FS7_T2normSigma}"
+	[ -n "${FS7_SmoothWhite:-}" ] && c2hxopts+=" --smooth ${FS7_SmoothWhite}"
+	[ -n "${FS7_SmoothPial:-}" ] && c2hxopts+=" --smoothpial ${FS7_SmoothPial}"
+	[ -n "${WMProjAbs:-}" ] && c2hxopts+=" --wm-proj-abs ${WMProjAbs}"
+	[ "${FS7_CopyBiasFromConf:-}" = "TRUE" ] && c2hxopts+=" --copy-bias-from-conf"
+	((t1wdivflair)) && c2hxopts+=" --T1wDivFLAIR"
+	if [ -n "${c2hxopts:-}" ] ; then
+		log_Msg "conf2hiresNHPfs7 expert opts: $c2hxopts"
+		echo "conf2hiresNHPfs7 $c2hxopts" >> "$SubjectDIR"/"$SubjectID".expert.opts
+	fi
+	if [[ -n "${FS7_BBRArgs:-}" && -z "${bbregister_args:-}" ]] ; then
+		log_Msg "expert opts: bbregister ${FS7_BBRArgs}"
+		echo "bbregister ${FS7_BBRArgs}" >> "$SubjectDIR"/"$SubjectID".expert.opts
+	fi
+elif [ -n "${c2hxopts:-}" ] ; then
 	log_Msg "conf2hires expert opts: $c2hxopts"
 	echo "conf2hiresNHP $c2hxopts" >> "$SubjectDIR"/"$SubjectID".expert.opts
 fi
@@ -836,6 +899,13 @@ if [ "$RunMode" -lt 3 ] ; then
 	"${recon_all_cmd[@]}" -calabel -gca-dir "$GCAdir" -gca "$GCA" -normalization2 -maskbfs "${extra_reconall_args[@]}"
 fi
 
+# FS7+: apply the species gray/white statistics settings (SetUpFSNHP.sh FS7_*) to surf/autodet.gw.stats.?h.dat
+apply_species_gwstats() {
+	cmd=("$PipelineScripts"/AutoDetGWStatsNHP.sh "$SubjectDIR" "$SubjectID" "${FS7_AutoDetVariableSigma:-NONE}" ${FS7_AutoDetArgs:-})
+	echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
+	[ ${PIPESTATUS[0]} = 0 ] || log_Err_Abort "AutoDetGWStatsNHP.sh failed"
+}
+
 if [ "$RunMode" -lt 4 ]; then
 
 	## This section replaces function of 'recon-all -segmentation'  - TH 2017-2024
@@ -871,13 +941,131 @@ if [ "$RunMode" -lt 4 ]; then
 	# -> -cortex-label (creates ?h.cortex.label). These MUST precede -smooth2 (which reads
 	# ?h.white.preaparc) and the final -white (which reads white.preaparc + cortex.label + aparc).
 	# recon-all runs blocks in script order regardless of flag order, so we just add them here. - TH
+	topo_flags=(-tessellate -smooth1 -inflate1 -qsphere -fix)
 	white_preaparc_flags=()
 	if ((HIRES_NATIVE)); then
-		white_preaparc_flags=(-autodetgwstats -white-preaparc -cortex-label)
+		# the gray/white statistics come first, so that the species settings (SetUpFSNHP.sh FS7_*) apply to
+		# both white.preaparc and the final white/pial
+		#don't quote $FILL, we don't want to pass an empty string
+		"${recon_all_cmd[@]}" $FILL "${topo_flags[@]}" -autodetgwstats "${extra_reconall_args[@]}"
+		apply_species_gwstats
+		FILL=""
+		topo_flags=()
+		white_preaparc_flags=(-white-preaparc -cortex-label)
 	fi
     #don't quote $FILL, we don't want to pass an empty string
-	"${recon_all_cmd[@]}" $FILL -tessellate -smooth1 -inflate1 -qsphere -fix ${white_preaparc_flags[@]+"${white_preaparc_flags[@]}"} -white -smooth2 -inflate2 -curvHK -sphere -surfreg -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${extra_reconall_args[@]}"
+	"${recon_all_cmd[@]}" $FILL ${topo_flags[@]+"${topo_flags[@]}"} ${white_preaparc_flags[@]+"${white_preaparc_flags[@]}"} -white -smooth2 -inflate2 -curvHK -sphere -surfreg -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc ${high_myelin_args[@]+"${high_myelin_args[@]}"} "${extra_reconall_args[@]}"
 fi
+
+# FS7 (HIRES_NATIVE) FShires: re-place the white surface (with --high-myelin if given) before the pial, so that
+# edits of brain.finalsurfs/aseg.presurf and the high-myelin correction also reach white, as conf2hires did in FS6.
+# Works on the scaled subject, or on a finished native-space subject when its scaled copy is gone (NativeRerun),
+# and on subjects made with FS6 (no ?h.orig.premesh, no usable T2 registration in FS7 terms). - TH 2026
+replace_white_surface() {
+	local FS="$SubjectDIR/$SubjectID"
+	local mridir="$FS/mri"
+	local hemi surf f
+	if [ -e "$mridir"/wm.edit.mgz ] ; then
+		log_Err_Abort "found $mridir/wm.edit.mgz: wm edits can change the surface topology, resume with --runmode=FSsurfinit instead"
+	fi
+	for f in mri/wm.mgz mri/brain.finalsurfs.mgz mri/aseg.presurf.mgz mri/orig.mgz mri/rawavg.mgz surf/lh.orig surf/rh.orig surf/lh.sphere.reg surf/rh.sphere.reg ; do
+		[ -e "$FS/$f" ] || log_Err_Abort "--runmode=FShires: missing $FS/$f"
+	done
+	# -hires route: the volumes must be at the input resolution (true for NHP, where ScaleFactor ~ 1/StrucRes).
+	# FS6 -conf2hires subjects (1mm volumes, e.g. human) take the conf2hiresNHPfs7 route (UseC2H) instead
+	if ((! UseC2H)) ; then
+		local origres rawres
+		origres=$(mri_info --res "$mridir"/orig.mgz | awk '{print $1}')
+		rawres=$(mri_info --res "$mridir"/rawavg.mgz | awk '{m=$1; if($2<m)m=$2; if($3<m)m=$3; print m}')
+		if [ $(echo "($origres - $rawres) > 0.01" | bc) = 1 ] ; then
+			log_Err_Abort "--runmode=FShires: orig.mgz (${origres}mm) is coarser than the input (rawavg.mgz ${rawres}mm) and the subject has no scripts/DoConf2Hires; re-placing white on these volumes would lose resolution"
+		fi
+	fi
+
+	log_Msg "...keeping the previous surfaces once in $FS/surf/pre_highmyelin"
+	mkdir -p "$FS"/surf/pre_highmyelin
+	for hemi in lh rh ; do
+		for surf in white pial ; do
+			[ -e "$FS"/surf/pre_highmyelin/$hemi.$surf ] || cp -pL "$FS"/surf/$hemi.$surf "$FS"/surf/pre_highmyelin/$hemi.$surf
+		done
+		# FS6 subjects lack ?h.orig.premesh, which FS7 -autodetgwstats reads; alias it to the reused ?h.orig
+		[ -e "$FS"/surf/$hemi.orig.premesh ] || ln -sf $hemi.orig "$FS"/surf/$hemi.orig.premesh
+	done
+
+	"${recon_all_cmd[@]}" -autodetgwstats "${extra_reconall_args[@]}"
+	apply_species_gwstats
+	# FS7 pial placement rips with ?h.cortex+hipamyg.label, which FS6 did not make; create it as recon-all does
+	for hemi in lh rh ; do
+		if [ ! -e "$FS"/label/$hemi.cortex+hipamyg.label ] ; then
+			(cd "$mridir" && mri_label2label --label-cortex ../surf/$hemi.white.preaparc aseg.presurf.mgz 1 ../label/$hemi.cortex+hipamyg.label) \
+				|| log_Err_Abort "could not create $FS/label/$hemi.cortex+hipamyg.label"
+		fi
+	done
+	if ((UseC2H)) ; then
+		return 0   # white, pial and the T2/FLAIR are placed/prepared by conf2hiresNHPfs7
+	fi
+
+	log_Msg "...white${HighMyelin:+ (high-myelin ${HighMyelin})}"
+	"${recon_all_cmd[@]}" ${high_myelin_args[@]+"${high_myelin_args[@]}"} -white-preaparc -cortex-label -white "${extra_reconall_args[@]}"
+
+	# T2/FLAIR for the pial refinement, normalized with the new white: map it with the existing registration
+	# (an FS6 NHP subject has no brainmask.mgz for recon-all's bbregister) and normalize/mask it as recon-all does,
+	# after which recon-all -T2pial/-FLAIRpial uses it without registering again
+	local t2_or_flair=T2
+	if ((flair || t1wdivflair)) ; then t2_or_flair=FLAIR ; fi
+	if [[ "${T2wImage}" != "" && -e "$mridir"/orig/${t2_or_flair}raw.mgz && -e "$mridir"/transforms/${t2_or_flair}raw.lta ]] ; then
+		log_Msg "...${t2_or_flair} for the pial refinement, registered with the existing transforms/${t2_or_flair}raw.lta"
+		pushd "$mridir" > /dev/null
+		rm -f ${t2_or_flair}.prenorm.mgz ${t2_or_flair}.norm.mgz ${t2_or_flair}.mgz
+		mri_convert -odt float -at transforms/${t2_or_flair}raw.lta -rt cubic -ns 1 -rl orig.mgz orig/${t2_or_flair}raw.mgz ${t2_or_flair}.prenorm.mgz
+		mri_normalize -sigma 0.5 -nonmax_suppress 0 -min_dist 1 -aseg aseg.presurf.mgz \
+			-surface ../surf/lh.white identity.nofile -surface ../surf/rh.white identity.nofile \
+			${t2_or_flair}.prenorm.mgz ${t2_or_flair}.norm.mgz || true
+		[ -e ${t2_or_flair}.norm.mgz ] || log_Err_Abort "${t2_or_flair}.norm.mgz was not created"
+		mri_mask -T 1 ${t2_or_flair}.norm.mgz brain.finalsurfs.mgz ${t2_or_flair}.mgz
+		popd > /dev/null
+	fi
+}
+
+# hires white (FS7, FShires only) and pial
+place_hires_surfaces() {
+	if ((HIRES_NATIVE)) && [ "$StartRunMode" -eq 4 ] ; then
+		replace_white_surface
+	fi
+	log_Msg "...fifth recon-all steps for hires white and pial (FS6: conf2hires; FS7: -hires native -pial)"
+	#don't quote $pialflag/$recon_all_pial/$conf2hiresflag, we don't want to pass an empty string
+	local hm=()
+	if ((UseC2H)) ; then hm=(${high_myelin_args[@]+"${high_myelin_args[@]}"}) ; fi
+	"${recon_all_cmd[@]}" ${hm[@]+"${hm[@]}"} -cortribbon ${pialflag} ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
+	if ((HIRES_NATIVE)) && [ "$StartRunMode" -eq 4 ] ; then
+		stamp_fs_version
+	fi
+}
+
+# The surfaces were re-placed with this FreeSurfer: record its version in scripts/build-stamp.txt (read by
+# PostFreeSurfer), keeping the previous stamp in scripts/build-stamp.history.txt - TH 2026
+stamp_fs_version() {
+	local sd="$SubjectDIR"/"$SubjectID"/scripts
+	local cur prev
+	cur=$(cat "$FREESURFER_HOME"/build-stamp.txt)
+	prev=$(cat "$sd"/build-stamp.txt 2>/dev/null || true)
+	if [[ "$prev" != "$cur" ]] ; then
+		echo "$(date '+%F %T') surfaces re-placed (FreeSurferPipelineNHP.sh --runmode=FShires): ${prev:-none} -> $cur" >> "$sd"/build-stamp.history.txt
+		echo "$cur" > "$sd"/build-stamp.txt
+		log_Msg "scripts/build-stamp.txt: ${prev:-none} -> $cur (history in scripts/build-stamp.history.txt)"
+	fi
+}
+
+rescale_to_native() {
+	if ((NativeRerun)) ; then
+		log_Msg "...native-space subject: no rescale"
+		return 0
+	fi
+	log_Msg "...rescale volume and surface to native space"
+	cmd=("$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$SubjectDIR" "$SubjectID" "$SubjectDIR"/xfms/real2fs.world.mat "$T1wImage" "$T2wImage" "$T2Type" "$ScaleSuffix")
+	echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
+	[ ${PIPESTATUS[0]} = 0 ] || log_Err_Abort "RescaleVolumeAndSurfaceNHP.sh failed"
+}
 
 if [ "$RunMode" -lt 5 ]; then
 
@@ -936,18 +1124,11 @@ if [ "$RunMode" -lt 5 ]; then
 	fi
 
 	if [ $(echo "$ScaleFactor < 6" | bc) = 1 ] ; then  # brain is larger than the rat
-		log_Msg "...fifth recon-all steps for hires white and pial (FS6: conf2hires; FS7: -hires native -pial)"
-		#don't quote $pialflag/$recon_all_pial/$conf2hiresflag, we don't want to pass an empty string
-		"${recon_all_cmd[@]}" -cortribbon ${pialflag} ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
-		log_Msg "...rescale volume and surface to native space"
-		cmd=("$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$SubjectDIR" "$SubjectID" "$SubjectDIR"/xfms/real2fs.world.mat "$T1wImage" "$T2wImage" "$T2Type" "$ScaleSuffix")
-		echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
+		place_hires_surfaces
+		rescale_to_native
 	else
-		log_Msg "...rescale volume and surface to native space"
-		cmd=("$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$SubjectDIR" "$SubjectID" "$SubjectDIR"/xfms/real2fs.world.mat "$T1wImage" "$T2wImage" "$T2Type" "$ScaleSuffix")
-		echo -e "$(date)\n#===============================\n${cmd[*]}\n" |& tee -a "$LF"; "${cmd[@]}" |& tee -a "$LF"
-		log_Msg "...fifth recon-all steps for hires white and pial (FS6: conf2hires; FS7: -hires native -pial)"
-		"${recon_all_cmd[@]}" -cortribbon ${pialflag} ${recon_all_pial} "${extra_reconall_args[@]}" ${conf2hiresflag}
+		rescale_to_native
+		place_hires_surfaces
 	fi
 
 	# ----------------------------------------------------------------------
@@ -969,8 +1150,36 @@ fi
 if [ "$RunMode" -lt 6 ]; then
 
 	if [ "$SPECIES" = Human ] ; then
-		log_Msg "CurvStat, CortParc etc for Human"
-		${recon_all_cmd} -curvstats -avgcurv -parcstats -cortparc2 -parcstats2 -cortparc3 -parcstats3 -pctsurfcon -hyporelabel -aparc2aseg -apas2aseg -segstats -wmparc -balabels
+		# The rescaled (native) subject only holds the files RescaleVolumeAndSurfaceNHP.sh copies (no smoothwm etc.),
+		# so run these on the FS-space subject (<id>_scaled) and copy the results; with ScaleFactor 1 both spaces are
+		# the same - TH 2026
+		hs="$SubjectID"
+		[ -d "$SubjectDIR/${SubjectID}${ScaleSuffix}" ] && hs="${SubjectID}${ScaleSuffix}"
+		if [[ "$hs" != "$SubjectID" && $(echo "$ScaleFactor != 1" | bc) = 1 ]] ; then
+			log_Warn "ScaleFactor $ScaleFactor != 1: skipping CurvStat, CortParc etc for Human"
+		else
+			log_Msg "CurvStat, CortParc etc for Human ($hs)"
+			# the volume stats (eTIV) need talairach.xfm, which the NHP stream (FNIRT-based GCA registration instead of
+			# -talairach) does not make: derive it from talairach.lta (to the GCA template, MNI-like for human)
+			# -balabels needs the labels of the current FreeSurfer's fsaverage; an fsaverage link left by an older
+			# FreeSurfer (e.g. an FS6 subject updated with FS7) is pointed at the current one
+			if [ -L "$SubjectDIR/fsaverage" ] && [ "$(readlink -f "$SubjectDIR/fsaverage")" != "$(readlink -f "$FREESURFER_HOME/subjects/fsaverage")" ] ; then
+				ln -sfn "$FREESURFER_HOME/subjects/fsaverage" "$SubjectDIR/fsaverage"
+			fi
+			tx="$SubjectDIR/$hs/mri/transforms"
+			if [[ ! -e "$tx/talairach.xfm" && -e "$tx/talairach.lta" ]] ; then
+				lta_convert --inlta "$tx/talairach.lta" --outmni "$tx/talairach.xfm"
+			fi
+			human_cmd=(${RECONALL_NHP:-recon-all.v6.hiresNHP} -subjid "$hs" -sd "$SubjectDIR")
+			"${human_cmd[@]}" -curvstats -avgcurv -parcstats -cortparc2 -parcstats2 -cortparc3 -parcstats3 -pctsurfcon -hyporelabel -aparc2aseg -apas2aseg -segstats -wmparc -balabels "${extra_reconall_args[@]}"
+			if [ "$hs" != "$SubjectID" ] ; then
+				for f in aseg.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz aparc.DKTatlas+aseg.mgz wmparc.mgz ; do
+					[ -e "$SubjectDIR/$hs/mri/$f" ] && cp -p "$SubjectDIR/$hs/mri/$f" "$SubjectDIR/$SubjectID/mri/$f"
+				done
+				mkdir -p "$SubjectDIR/$SubjectID/stats" && cp -p "$SubjectDIR/$hs"/stats/* "$SubjectDIR/$SubjectID/stats/"
+				cp -p "$SubjectDIR/$hs"/label/*.annot "$SubjectDIR/$SubjectID/label/"
+			fi
+		fi
 	fi
 
 	if [ "${existing_subject}" != "TRUE" ] ; then
@@ -1083,7 +1292,7 @@ if [ "$RunMode" -lt 6 ]; then
 	#The ?h.pial.deformed surfaces are used for USPIO fMRI registration - TH 2024
 	for hemi in lh rh; do
 		for surf in white pial; do
-			mri_surf2surf --s ${SubjectID} --sval-xyz "$surf" --reg "$reg" --tval-xyz ${mridir}/rawavg.mgz --tval "$surf".deformed --surfreg "$surf" --hemi "$hemi"
+			mri_surf2surf --s ${SubjectID} --sval-xyz "$surf" --reg "$reg" --tval-xyz ${mridir}/rawavg.mgz --tval "$SubjectDIR"/"$SubjectID"/surf/"$hemi"."$surf".deformed --surfreg "$surf" --hemi "$hemi"
 		done
 	done
 

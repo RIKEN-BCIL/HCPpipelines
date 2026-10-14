@@ -5,16 +5,21 @@ set -e
 #  environment: FSLDIR , FREESURFER_HOME , HCPPIPEDIR , CARET7DIR , PATH (for gradient_unwarp.py)
 
 Usage () {
-    echo "$(basename $0) --StudyFolder=<path> --Subject=<id> --Species=<species> --StrucRes=<res> --RunMode=<mode> --T2wType=<type> --EnvironmentScript=<path>"
+    echo "$(basename $0) --StudyFolder=<path> --Subject=<id> --Species=<species> --StrucRes=<res> --RunMode=<mode> --T2wType=<type> --EnvironmentScript=<path> [--HighMyelin=<factor>] [--ExistingSubject=<TRUE|FALSE>] [--runlocal|--inline]"
     echo ""
     echo "Options:"
     echo "  --StudyFolder: Path to the study folder containing subject data"
     echo "  --Subject: Subject identifier (multiple subjects can be separated by space or @)"
     echo "  --T2wType: T2w image type (T2w or FLAIR or T1wDivFLAIR, default: T2w)"
-    echo "  --Species: Species type (Human, Chimp, MacaqueCyno, MacaqueRhesus, MacaqueSnow, NightMonkey, Marmoset)"
+    echo "  --Species: Species type (Human, Chimp, MacaqueMac30BS, MacaqueCyno, MacaqueRhesus, MacaqueSnow, NightMonkey, Marmoset)"
     echo "  --StrucRes: Structural resolution in mm (must match PreFreeSurfer setting)"
-    echo "  --RunMode: Pipeline run mode (Default, FSinit, FSbrainseg, FSsurfinit, FShires, FSFinish)"
-    echo "  --RunLocal: Run locally (TRUE or FALSE, default: FALSE)"
+    echo "  --RunMode: Pipeline run mode (Default, FSinit, FSbrainseg, FSsurfinit, FShires, FSFinish). With FS7, FShires"
+    echo "             re-places white (with --HighMyelin) and pial, e.g. to apply high-myelin to a finished subject"
+    echo "  --HighMyelin: FS7 high-myelin white-surface correction factor, NONE (default), AUTO (recommended species factor: 0.3, Chimp 0.10) or a number"
+    echo "  --ExistingSubject: TRUE to work on the existing (e.g. hand-edited) FreeSurfer subject (default: TRUE when"
+    echo "                     resuming from FSbrainseg or later, otherwise FALSE)"
+    echo "  --runlocal: run on this machine, one subject at a time, with the output captured to files"
+    echo "  --inline: run on this machine with the output to stdout/stderr (e.g. inside a job submitted by a wrapper)"
 	echo ""
     exit 1
 }
@@ -27,11 +32,13 @@ StudyFolder="${HOME}/projects/Pipelines_ExampleData"
 Subjlist="nhp_session1 nhp_session2"
 SPECIES="MacaqueRhesus"
 RunMode="Default"
-ExistingSubject="FALSE" #Use TRUE when processing hand edits
+ExistingSubject="" #Use TRUE when processing hand edits (empty: TRUE when RunMode is FSbrainseg or later)
+HighMyelin="NONE" #FS7 high-myelin factor, NONE (default), AUTO (recommended species factor in FreeSurfer/custom/SetUpFSNHP.sh) or a number
 T2wType="T2w"
 StrucRes="0.5" # structural resolution in mm (must match PreFreeSurfer setting)
 EnvironmentScript="${HOME}/projects/Pipelines/Examples/Scripts/SetUpHCPPipeline.sh"
 RunLocal="FALSE"
+RunInline="FALSE"
 
 # Parse command line arguments
 get_batch_options() {
@@ -69,6 +76,18 @@ get_batch_options() {
                 RunMode=${argument#*=}
                 index=$(( index + 1 ))
                 ;;
+            --HighMyelin=*)
+                HighMyelin=${argument#*=}
+                index=$(( index + 1 ))
+                ;;
+            --ExistingSubject=*)
+                ExistingSubject=${argument#*=}
+                index=$(( index + 1 ))
+                ;;
+            --inline)
+                RunInline="TRUE"
+                index=$(( index + 1 ))
+                ;;
             --EnvironmentScript=*)
                 EnvironmentScript=${argument#*=}
                 index=$(( index + 1 ))
@@ -101,7 +120,14 @@ source $EnvironmentScript
 source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$SPECIES" --structres="$StrucRes"
 
 # Log the originating call
-echo "$@"
+echo "$(basename $0) $@"
+
+if [ -z "$ExistingSubject" ] ; then
+    case "$RunMode" in
+        Default|FSinit) ExistingSubject="FALSE" ;;
+        *) ExistingSubject="TRUE" ;;
+    esac
+fi
 
 #if [ X$SGE_ROOT != X ] ; then
 #    QUEUE="-q long.q"
@@ -147,10 +173,12 @@ for Subject in `echo $Subjlist | sed -e 's/@/ /g'` ; do
         fi
     else
         T2wImage="NONE"
-        T2wType=NONE
     fi
 
-	if [[ "${RunLocal}" == "TRUE" || "$QUEUE" == "" ]] ; then
+	if [[ "${RunInline}" == "TRUE" ]] ; then
+      echo "About to run ${HCPPIPEDIR}/FreeSurfer/FreeSurferPipelineNHP.sh in the foreground"
+      queuing_command=()
+	elif [[ "${RunLocal}" == "TRUE" || "$QUEUE" == "" ]] ; then
       echo "About to locally run ${HCPPIPEDIR}/FreeSurfer/FreeSurferPipelineNHP.sh"
       queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
 	else
@@ -169,7 +197,8 @@ for Subject in `echo $Subjlist | sed -e 's/@/ /g'` ; do
         --species="$SPECIES" \
         --scale-factor="$BrainScaleFactor" \
 		--existing-subject="$ExistingSubject" \
-        --runmode="$RunMode"
+        --runmode="$RunMode" \
+        --high-myelin="$HighMyelin"
 
     # The following lines are used for interactive debugging to set the positional parameters: $1 $2 $3 ...
 
@@ -183,7 +212,8 @@ for Subject in `echo $Subjlist | sed -e 's/@/ /g'` ; do
         --species="$SPECIES" \
         --scale-factor="$BrainScaleFactor" \
 		--existing-subject="$ExistingSubject" \
-        --runmode="$RunMode" 
+        --runmode="$RunMode" \
+        --high-myelin="$HighMyelin"
     echo ". ${EnvironmentScript}"
 
 done

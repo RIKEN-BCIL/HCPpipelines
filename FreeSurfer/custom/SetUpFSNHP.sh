@@ -42,7 +42,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
   IntensityCor="FAST"
   TemplateWMSkeleton="NONE"
   BiasFieldFastSmoothingSigma="25"                            # = 20*ScaleFactor
-  StrongBias="TRUE"                                            # strong bias in T1w
+  StrongBias="FALSE"                                           # strong bias in T1w (off, as in dev.fs6 production)
   mri_normalize_args="-sigma 10 -gentle"                      # = 8*ScaleFactor.
   mri_segment_args=""
   initcc="128 110 125"                                        # FS5.3.0 voxel coordinate in orig.mgz and wm.mgz
@@ -57,7 +57,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
       NSigmaAbove="3"                                         # 3: FS6 default
       NSigmaBelow="3"                                         # 3: FS6 default
   else                                                        # control with T2w
-    NSigmaAbove="0"                                           # 2: FS6 default
+    NSigmaAbove="2"                                           # 2: FS6 default (as in dev.fs6); conf2hires/FS6 only
     NSigmaBelow="3"                                           # 3: FS6 default
   fi
   WMProjAbs="1"
@@ -67,8 +67,9 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
   VariableSigmaFS5="8"                                        # FS5.3.0 HighResPial
   MaxThicknessFS5="5"                                         # FS5.3.0 HighResPial
   GreySigmaFS5="5"                                            # FS5.3.0 HighResPial
-  GCAdir="${HCPPIPEDIR_Templates}/NHP_NNP/ChimpYerkes29"
-  GCA="RB_all_2008-03-26.gca"
+  BrainTemplate="ChimpYerkes29"
+  GCAdir="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/fsaverage"   # was .../ChimpYerkes29 (no fsaverage) -> GCA/tif not found
+  GCA="RB_ChimpYerkes29_2026-07-22.gca"                                 # chimp-retrained GCA (2026-07-22), as in dev.fs6
   AvgCurvTif="average.curvature.filled.buckner40.tif"
   # high-myelin white-surface correction: species ?h.high-myelin.label on fsaverage ico7 frame
   # (built from ChimpYerkes29 group SmoothedMyelinMap_BC, manually refined). Consumed by
@@ -96,6 +97,8 @@ elif [[ "$SPECIES" == *Macaque* ]] ; then                            # tuned by 
 
     BrainTemplate="Mac30BS"
     GCAdir="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/fsaverage" #Template Dir with FreeSurfer NHP GCA and TIF files
+    GCA="RB_all_2016-05-10.vc700.gca"                           # was unset after the per-subspecies split; macaque-common value in dev.fs6
+    GCASkull="RB_all_withskull_2016-05-10.vc700.gca"
     TemplateWMSkeleton="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_wmskeleton.nii.gz"
 
   elif [[ "$SPECIES" == *Cyno* ]] ; then                        # Cynomolgus (Macaca fascicularis)
@@ -129,7 +132,11 @@ elif [[ "$SPECIES" == *Macaque* ]] ; then                            # tuned by 
     exit 1
   fi
 
-  AvgCurvTif="average.curvature.2023-06-06.tif"
+  if [[ "$SPECIES" == *30BS* ]] ; then
+    AvgCurvTif="average.curvature.2017-12-09.tif"              # Mac30BS has no 2023-06-06 tif; its own 2017-12-09 one
+  else
+    AvgCurvTif="average.curvature.2023-06-06.tif"
+  fi
 
   # conf2hires () {
   T1normSigma=""
@@ -252,11 +259,11 @@ elif [[ "$SPECIES" = NightMonkey ]] ; then                         # tuned by TH
   VariableSigmaFS5="10"                                       # FS5.3.0 HighResPial
   MaxThicknessFS5="4"                                         # FS5.3.0 HighResPial
   GreySigmaFS5="5"                                            # FS5.3.0 HighResPial
-  BrainTemplate="NightMonkeyRIKEN9"
-  TemplateWMSkeleton="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_Averagewmskeleton.nii.gz"
+  BrainTemplate="NightMonkey9"                                # was NightMonkeyRIKEN9, which exists in no template tree
+  TemplateWMSkeleton="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_wmskeleton.nii.gz"
   GCAdir="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/fsaverage"
   GCA="RB_all_2016-05-10.vc700.gca"
-  GCASkull="RB_all_withskull_2016-05-10.gca"
+  GCASkull="RB_all_withskull_2016-05-10.vc700.gca"            # was RB_all_withskull_2016-05-10.gca (does not exist); same set as GCA
   AvgCurvTif="average.curvature.filled.buckner40.tif"
 
 else
@@ -264,3 +271,72 @@ else
   echo "Warning: Not yet supported species: $SPECIES"
 
 fi
+
+## high-myelin labels (?h.high-myelin.label on the fsaverage ico7 frame) for recon-all.v7.hiresNHP -high-myelin,
+## built from the species group myelin maps (README in each fsaverage folder; 2026-10-11). Chimp is set above;
+## Rat not yet (the rat myelin map needs refinement first)
+case "${BrainTemplate:-}" in
+  Mac25Rhesus|Mac25Cyno|Mac30BS|Mac6Snow|MarmosetRIKEN25|NightMonkey9)
+    HighMyelinLabelDir="${HCPPIPEDIR}/global/templates/NHP_NNP/${BrainTemplate}/fsaverage" ;;
+esac
+## recommended high-myelin factor, used with --high-myelin=AUTO (FS7+; the default is NONE): 0.3 as for human (FS7 HCP default);
+## Chimp 0.10 (the chimp cohort is old: lower GM/WM contrast); none where there is no label (Rat)
+if [[ "$SPECIES" == *Chimp* ]] ; then
+  HighMyelinFactor="0.10"
+elif [[ "$SPECIES" == *Human* || -n "${HighMyelinLabelDir:-}" ]] ; then
+  HighMyelinFactor="0.3"
+else
+  HighMyelinFactor=""
+fi
+
+## ---------------------------------------------------------------------------------------------------------------
+## FS7/FS8 surface placement settings - TH 2026
+## The FS6 surface parameters above are options of mris_make_surfaces (FS6 recon-all, conf2hiresNHP). FS7+ places
+## the surfaces with mris_autodet_gwstats (gray/white intensity statistics, surf/autodet.gw.stats.?h.dat) and
+## mris_place_surface, both in the -hires stream (recon-all.v7.hiresNHP) and in conf2hiresNHPfs7 (subjects made
+## with FS6 -conf2hires). Only the parameters with a faithful FS7 equivalent are mapped here; FreeSurferPipelineNHP.sh
+## and conf2hiresNHPfs7 read these FS7_* variables, so the species settings stay in this file.
+##  - VariableSigma: FS6 min_gray_at_csf_border = gray_mean - VariableSigma*gray_std and
+##      max_csf = gray_mean - (VariableSigma-1)*gray_std (pial border and outside thresholds; FS7 autodet uses 3).
+##      Applied per subject from its own gray_mean/gray_std by FreeSurfer/scripts/AutoDetGWStatsNHP.sh
+##  - explicit intensity thresholds -> mris_autodet_gwstats options (the FS7 white/pial border values follow)
+##  - SmoothNiter, SmoothNiterPial: mris_smooth of the placed white / pial (conf2hiresNHPfs7, as conf2hiresNHP)
+##  - T1normSigma, T2normSigma: mri_normalize -sigma of the hires T1 / T2 (conf2hiresNHPfs7)
+##  - WMProjAbs: bbregister --wm-proj-abs for the T2/FLAIR registration (-hires and conf2hiresNHPfs7)
+FS7_AutoDetVariableSigma="${VariableSigma:-}"
+FS7_AutoDetArgs=""
+[ -n "${WMSeg_wlo:-}" ] && FS7_AutoDetArgs+=" --min_border_white ${WMSeg_wlo}"
+[ -n "${WMSeg_ghi:-}" ] && FS7_AutoDetArgs+=" --max_gray ${WMSeg_ghi}"
+[ -n "${MIN_GRAY_AT_WHITE_BORDER:-}" ] && FS7_AutoDetArgs+=" --min_gray_at_white_border ${MIN_GRAY_AT_WHITE_BORDER}"
+[ -n "${MAX_GRAY:-}" ] && FS7_AutoDetArgs+=" --max_gray ${MAX_GRAY}"
+[ -n "${MAX_GRAY_AT_CSF_BORDER:-}" ] && FS7_AutoDetArgs+=" --max_gray_at_csf_border ${MAX_GRAY_AT_CSF_BORDER}"
+[ -n "${MIN_GRAY_AT_CSF_BORDER:-}" ] && FS7_AutoDetArgs+=" --min_gray_at_csf_border ${MIN_GRAY_AT_CSF_BORDER}"
+[ -n "${MAX_CSF:-}" ] && FS7_AutoDetArgs+=" --max_csf ${MAX_CSF}"
+FS7_SmoothWhite="${SmoothNiter:-}"
+FS7_SmoothPial="${SmoothNiterPial:-}"
+FS7_T1normSigma="${T1normSigma:-}"
+FS7_T2normSigma="${T2normSigma:-}"
+FS7_BBRArgs="${WMProjAbs:+--wm-proj-abs ${WMProjAbs}}"
+FS7_CopyBiasFromConf="${CopyBiasFromConf:-}"
+##  - MaxThickness: FS6 mris_make_surfaces -max; in FS7 the max thickness of 'mris_place_surface --thickness' (recon-all
+##      used a fixed 5mm in the scaled space, i.e. 5/ScaleFactor mm native, which truncated NHP thickness);
+##      passed with recon-all.v7.hiresNHP -max-thickness (not for Human: HCP FS7 default 5mm)
+if [[ "$SPECIES" != *Human* ]] ; then FS7_MaxThickness="${MaxThickness:-}" ; else FS7_MaxThickness="" ; fi
+export FS_V8_XOPTS=0      # FS8: keep the v8 expert options (SynthStrip/SynthSeg/SynthMorph, -fix-*) off for NHP
+
+## To be examined (no faithful FS7 equivalent yet; not applied with FS7/FS8):
+##  - PialSigma, WhiteSigma (mris_make_surfaces -psigma/-wsigma): mris_place_surface has no smoothing-sigma option
+##  - MaxThickness as a pial search limit (FS6 -max may also have limited it): mris_place_surface has no such option;
+##      candidate --max-cbv-dist
+##  - NSigmaAbove, NSigmaBelow (T2/FLAIR pial): FS7 uses absolute --mm_{min,max}_{inside,outside} intensities;
+##      candidate: per-subject limits from the gray matter T2/FLAIR statistics (as FS6 did)
+##  - mris_make_surfaces -erase_cerebellum (conf2hiresNHP): candidates --cover-seg, --rip-* with aseg
+##  - T1wDivFLAIR in the -hires stream (recon-all.v7.hiresNHP); conf2hiresNHPfs7 supports it
+##  - SmoothNiter/SmoothNiterPial in the -hires stream (--nsmooth or mris_smooth after placement)
+##  - CopyBiasFromConf: behaviour of the FS7 conf2hires option vs FS6
+##  - new FS7/FS8 mris_place_surface options untested for NHP: --white_border_low_factor, --first-peak-d1/-d2,
+##      --n_averages, --max-cbv-dist, --rip-bg-lof (FS8)
+##  - high-myelin label for Rat (after the rat myelin map is refined); --high-myelin factors per species and age
+##      (defaults HighMyelinFactor: 0.3, Chimp 0.10 for an old cohort; to be checked by age)
+##  - FS8 v8 expert options (FS_V8_XOPTS): off for NHP; to be decided for human
+##  - VariableSigmaFS5, MaxThicknessFS5, GreySigmaFS5: FS5.3 legacy, unused

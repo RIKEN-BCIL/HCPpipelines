@@ -120,6 +120,7 @@ set NuIterations = 2;   # Number of iterations for nu intensity correction
 set ConformMin = 0;     # 1=conformed to min dimension
 set ConformKeepDC = 0;  # Keep volume direction cosines when conforming
 set HiRes = 0;          # 1=hires option (conformed to min dimension)
+set MaxThickness = 5;   # NHP: max thickness (mm, in the FS = scaled space) of mris_place_surface --thickness - TH 2026
 set DoConf2Hires = 0;
 set Norm3dIters = ();   # passed as -n to *both* mri_normalize runs
 set NormMaxGrad = 1;    # passed as -g to *both* mri_normalize runs
@@ -2079,10 +2080,12 @@ if($DoNormalization) then
         set cmd = ($cmd --n 1 --proto-iters 1000 --distance 200)
       endif
       # allow expert-options override
-      set xopts = `fsr-getxopts mri_nu_correct.mni $XOptsFile $GlobXOptsFile`;
+      # NHP: own variable, so the mri_normalize expert options read above ($xopts) still reach the T1
+      # normalization below (they were overwritten here in the longitudinal stream) - TH 2026
+      set xoptsnu = `fsr-getxopts mri_nu_correct.mni $XOptsFile $GlobXOptsFile`;
       if($DoAntsN3) set cmd = ($cmd --ants-n3)  # ignores other options
       if($DoAntsN4) set cmd = ($cmd --ants-n4)  # ignores other options
-      set cmd = ($cmd $xopts)
+      set cmd = ($cmd $xoptsnu)
       echo "\n $cmd \n"|& tee -a $LF |& tee -a $CF
       if($RunIt) $fs_time $cmd >& orig_nu.log
       if($status) goto error_exit;
@@ -4198,7 +4201,7 @@ endif
 
 if($DoConf2Hires && ! $LongSamseg) then
   # This places the surfaces on the highres T1 (and T2)
-  set cmd = (conf2hiresNHP --threads $OMP_NUM_THREADS)  # NHP - TH
+  set cmd = (conf2hiresNHPfs7 --threads $OMP_NUM_THREADS)  # NHP: FS7 mris_place_surface version of conf2hiresNHP - TH 2026
   if($DoT2pial == 1)    set cmd = ($cmd --T2)
   if($DoFLAIRpial == 1) set cmd = ($cmd --FLAIR)
   if($CBVfindFirstPeakD1) set cmd = ($cmd --first-peak-d1)
@@ -4212,7 +4215,7 @@ if($DoConf2Hires && ! $LongSamseg) then
   if($UseCubic == 1) set cmd = ($cmd --cubic)
   if($UseCubic == 0) set cmd = ($cmd --trilin)
   if($ForceUpdate)   set cmd = ($cmd --force-update)
-  set xopts = `fsr-getxopts conf2hiresNHP $XOptsFile $GlobXOptsFile`;
+  set xopts = `fsr-getxopts conf2hiresNHPfs7 $XOptsFile $GlobXOptsFile`;
   set cmd = ($cmd $xopts)
   echo $cmd | tee -a $LF
   if($RunIt) $fs_time $cmd |& tee -a $LF
@@ -4577,7 +4580,7 @@ if(1) then
       # Should add a check here to make sure that pial is up-to-date (needs autorecon3)
       echo "#@# thickness $hemi `date`" |& tee -a $SF |& tee -a $LF |& tee -a $CF
       set thickness = ../surf/$hemi.thickness
-      set cmd = (mris_place_surface --thickness $white $pial 20 5 $thickness)
+      set cmd = (mris_place_surface --thickness $white $pial 20 $MaxThickness $thickness)
       echo "cd `$PWD`" |& tee -a $LF |& tee -a $CF
       echo $cmd        |& tee -a $LF |& tee -a $CF
       set ud = `UpdateNeeded $thickness $pial $white`
@@ -7664,6 +7667,11 @@ while( $#argv != 0 )
       breaksw
 
     case "-highres":
+    case "-max-thickness":
+      if ( $#argv < 1) goto arg1err;
+      set MaxThickness = $argv[1]; shift;
+      breaksw
+
     case "-hires":
       set HiRes = 1;
       set ConformMin = 1;
@@ -7681,9 +7689,9 @@ while( $#argv != 0 )
       set ConformMin = 0;
       set UseCubic = 0; # The conformed should be generated with trilin interp
       set DoPialSurfs = 0; # will be done in conf2hires
-      which conf2hires >& /dev/null
+      which conf2hiresNHPfs7 >& /dev/null
       if($status) then
-        echo "ERROR: cannot find conf2hires"
+        echo "ERROR: cannot find conf2hiresNHPfs7"
         exit 1;
       endif
       breaksw
