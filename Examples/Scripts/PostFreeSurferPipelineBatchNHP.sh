@@ -1,11 +1,36 @@
-#!/bin/bash 
+#!/bin/bash
+
+Usage () {
+    echo "$(basename $0) --StudyFolder=<path> --Subject=<id> --Species=<species> --StrucRes=<res> [options]"
+    echo ""
+    echo "Options:"
+    echo "  --StudyFolder: Path to the study folder containing subject data"
+    echo "  --Subject: Subject identifier (multiple subjects can be separated by space or @)"
+    echo "  --Species: Species type (Human, Chimp, MacaqueMac30BS, MacaqueCyno, MacaqueRhesus, MacaqueSnow, NightMonkey, Marmoset)"
+    echo "  --StrucRes: Structural resolution in mm (must match PreFreeSurfer setting; --StructRes is also accepted)"
+    echo "  --RegName: surface registration, MSMSulc (default) or FS"
+    echo "  --ThicknessRegression: curvature-thickness regression, OLD, NEW or BOTH (default: BOTH)"
+    echo "  --EnvironmentScript: pipeline environment script (default: see user-editable section)"
+    echo "  --runlocal: run on this machine, one subject at a time, with the output captured to files"
+    echo "  --inline: run on this machine with the output to stdout/stderr (e.g. inside a job submitted by a wrapper)"
+    echo ""
+    exit 1
+}
+
+# ==== User-editable section ====
+StudyFolder="${HOME}/projects/HCPPipelines_ExampleData" #Location of Session folders (named by subjectID)
+Subjlist="Macaque1 Macaque2" #Space delimited list of subject IDs
+EnvironmentScript="${HOME}/projects/HCPPipelines/Examples/Scripts/SetUpHCPPipeline.sh" #Pipeline environment script
+Species="MacaqueRhesus"
+#StructRes is mandatory
+StructRes="0.5"
+RegName="MSMSulc" #MSMSulc is recommended, if binary is not available use FS (FreeSurfer)
+ThicknessReg="BOTH"
+RunLocal="FALSE"
+RunInline="FALSE"
 
 get_batch_options() {
     local arguments=("$@")
-
-    command_line_specified_study_folder=""
-    command_line_specified_subj=""
-    command_line_specified_run_local="FALSE"
 
     local index=0
     local numArgs=${#arguments[@]}
@@ -16,54 +41,52 @@ get_batch_options() {
 
         case ${argument} in
             --StudyFolder=*)
-                command_line_specified_study_folder=${argument#*=}
+                StudyFolder=${argument#*=}
                 index=$(( index + 1 ))
                 ;;
             --Subject=*)
-                command_line_specified_subj=${argument#*=}
+                Subjlist=${argument#*=}
                 index=$(( index + 1 ))
                 ;;
             --Species=*)
                 Species=${argument#*=}
                 index=$(( index + 1 ))
                 ;;
-            --StructRes=*) #Structural resolution in mm (species-specific default will be used if not specified)
+            --StrucRes=*|--StructRes=*) #Structural resolution in mm
                 StructRes=${argument#*=}
                 index=$(( index + 1 ))
                 ;;
+            --RegName=*)
+                RegName=${argument#*=}
+                index=$(( index + 1 ))
+                ;;
+            --ThicknessRegression=*)
+                ThicknessReg=${argument#*=}
+                index=$(( index + 1 ))
+                ;;
+            --EnvironmentScript=*)
+                EnvironmentScript=${argument#*=}
+                index=$(( index + 1 ))
+                ;;
             --runlocal)
-                command_line_specified_run_local="TRUE"
+                RunLocal="TRUE"
+                index=$(( index + 1 ))
+                ;;
+            --inline)
+                RunInline="TRUE"
                 index=$(( index + 1 ))
                 ;;
             *)
                 echo ""
                 echo "ERROR: Unrecognized Option: ${argument}"
                 echo ""
-                exit 1
+                Usage
                 ;;
         esac
     done
 }
 
 get_batch_options "$@"
-
-StudyFolder="${HOME}/projects/HCPPipelines_ExampleData" #Location of Session folders (named by subjectID)
-Subjlist="Macaque1 Macaque2" #Space delimited list of subject IDs
-EnvironmentScript="${HOME}/projects/HCPPipelines/Examples/Scripts/SetUpHCPPipeline.sh" #Pipeline environment script
-Species="MacaqueRhesus"
-#StructRes is mandatory
-StructRes="0.5"
-
-if [ -z "$Species" ]; then 
-    Species="MacaqueRhesus"
-fi
-if [ -n "${command_line_specified_study_folder}" ]; then
-    StudyFolder="${command_line_specified_study_folder}"
-fi
-
-if [ -n "${command_line_specified_subj}" ]; then
-    Subjlist="${command_line_specified_subj}"
-fi
 
 #Set up pipeline environment variables and software
 source "$EnvironmentScript"
@@ -72,16 +95,19 @@ source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$Species" --str
 
 #The following values are set in SetUpSPECIES.sh:
 # Example for MacaqueRhesus:
-# MyelinMappingFWHM="3" 
-# SurfaceSmoothingFWHM="2" 
+# MyelinMappingFWHM="3"
+# SurfaceSmoothingFWHM="2"
 # CorrectionSigma=5
 # SurfaceAtlasDIR="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases"
 # GrayordinatesSpaceDIR="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases"
 # ReferenceMyelinMaps="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases/Mac25Rhesus_v5.Partial.MyelinMap_GroupCorr.164k_fs_LR.dscalar.nii"
-# LowResMeshes="32@10" 
+# LowResMeshes="32@10"
 # FinalfMRIResolution="1.2" #Needs to match what is in fMRIVolume
 # SmoothingFWHM="1.2" #Recommended to be roughly the voxel size
-# GrayordinatesResolution="1.2"  
+# GrayordinatesResolution="1.2"
+# InflateScale="1"
+# MSMSulcConf=MSMSulcStrainFinalconfNHP
+# FlatMapRootName=Mac25Rhesus
 
 
 # Requirements for this script
@@ -89,7 +115,7 @@ source "$HCPPIPEDIR"/Examples/Scripts/SetUpSPECIES.sh --species="$Species" --str
 #  environment: HCPPIPEDIR, FSLDIR, CARET7DIR
 
 # Log the originating call
-echo "$@"
+echo "$(basename $0) $@"
 
 #NOTE: syntax for QUEUE has changed compared to earlier pipeline releases,
 #DO NOT include "-q " at the beginning
@@ -97,36 +123,26 @@ echo "$@"
 QUEUE=""
 #QUEUE="hcp_priority.q"
 
-########################################## INPUTS ########################################## 
+########################################## INPUTS ##########################################
 
 #Scripts called by this script do assume they run on the outputs of the FreeSurfer Pipeline
 
 ######################################### DO WORK ##########################################
 
 
-for Subject in $Subjlist ; do
+for Subject in $(echo $Subjlist | sed -e 's/@/ /g') ; do
     echo $Subject
 
-    #Input Variables    
-    #SurfaceAtlasDIR="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases"
-    #GrayordinatesSpaceDIR="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases"
-    #GrayordinatesResolutions="1.2" #Usually 1.2mm, if multiple delimit with @, must already exist in templates dir
+    #Input Variables
     HighResMesh="164" #Usually 164k vertices
-    #LowResMeshes="32" #Usually 32k vertices, if multiple delimit with @, must already exist in templates dir
-
-    # These are values for MacaqueRhesus from SetUpSpecies.sh:
-    # CorrectionSigma=5
-    # MyelinMappingFWHM=3
-    # SurfaceSmoothingFWHM=2
-    # MSMSulcConf=MSMSulcStrainFinalconfMacaque
-    # FlatMapRootName=Mac25Rhesus
 
     SubcorticalGrayLabels="${HCPPIPEDIR_Config}/FreeSurferSubcorticalLabelTableLut.txt"
     FreeSurferLabels="${HCPPIPEDIR_Config}/FreeSurferAllLut.txt"
-    #ReferenceMyelinMaps="${HCPPIPEDIR_Templates}/NHP_NNP/Mac25Rhesus/standard_mesh_atlases/Mac25Rhesus_v5.Partial.MyelinMap_GroupCorr.164k_fs_LR.dscalar.nii"
-    RegName="MSMSulc" #MSMSulc is recommended, if binary is not available use FS (FreeSurfer)
     UseIndMean="YES"
-    if [[ "${command_line_specified_run_local}" == "TRUE" || "$QUEUE" == "" ]] ; then
+    if [[ "${RunInline}" == "TRUE" ]] ; then
+        echo "About to run ${HCPPIPEDIR}/PostFreeSurfer/PostFreeSurferPipeline.sh in the foreground"
+        queuing_command=()
+    elif [[ "${RunLocal}" == "TRUE" || "$QUEUE" == "" ]] ; then
         echo "About to locally run ${HCPPIPEDIR}/PostFreeSurfer/PostFreeSurferPipeline.sh"
         queuing_command=("$HCPPIPEDIR"/global/scripts/captureoutput.sh)
     else
@@ -135,7 +151,7 @@ for Subject in $Subjlist ; do
     fi
     args=(
         --study-folder="$StudyFolder"
-        --subject="$Subject"
+        --session="$Subject"
         --surfatlasdir="$SurfaceAtlasDIR"
         --grayordinatesdir="$GrayordinatesSpaceDIR"
         --grayordinatesres="$GrayordinatesResolution"
@@ -147,16 +163,16 @@ for Subject in $Subjlist ; do
         --regname="$RegName"
         --use-ind-mean="$UseIndMean"
         --species="$Species"
+        --thickness-regression="$ThicknessReg"
         --mcsigma="$CorrectionSigma"
+        --inflatescale="${InflateScale:-1}"
         --myelin-volume-fwhm="$MyelinMappingFWHM"
         --myelin-surface-fwhm="$SurfaceSmoothingFWHM"
-        --msmsulc-conf="$MSMSulcConf"
+        --msmsulc-conf="${MSMSulcConf:-MSMSulcStrainFinalconf}"
         --flatmap-root-name="$FlatMapRootName"
-        
         )
 
-    job=("${queuing_command[@]}" "$HCPPIPEDIR"/PostFreeSurfer/PostFreeSurferPipeline.sh "${args[@]}")
-    "${job[@]}"
+    "${queuing_command[@]}" "$HCPPIPEDIR"/PostFreeSurfer/PostFreeSurferPipeline.sh "${args[@]}" || exit $?
 
     # The following lines are used for interactive debugging to set the positional parameters: $1 $2 $3 ...
     echo "set -- ${args[*]}"

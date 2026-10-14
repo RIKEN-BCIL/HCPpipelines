@@ -348,8 +348,10 @@ for Hemisphere in L R ; do
 
             mris_convert -c "$FreeSurferFolder"/surf/"$hemisphere"h."$fsname" "$FreeSurferFolder"/surf/"$hemisphere"h.white "$AtlasSpaceFolder"/"$NativeFolder"/"$Session"."$Hemisphere"."$wbname".native.shape.gii
 
-            # mris_convert in fs7+ here adds an extra 'lh.' or 'rh.' to the front of the file name in the converted output
-            if (( freesurfer_primary_version > 6 )); then
+            # mris_convert in fs7+ here adds an extra 'lh.' or 'rh.' to the front of the file name in the converted output.
+            # This depends on the mris_convert that runs, not on the FreeSurfer version that made the subject
+            # (e.g. an FS6 subject updated with FS7 keeps the FS6 build-stamp.txt), so test for the output - TH 2026
+            if [ -e "$AtlasSpaceFolder"/"$NativeFolder"/"$hemisphere"h."$Session"."$Hemisphere"."$wbname".native.shape.gii ]; then
                 mv -f "$AtlasSpaceFolder"/"$NativeFolder"/"$hemisphere"h."$Session"."$Hemisphere"."$wbname".native.shape.gii "$AtlasSpaceFolder"/"$NativeFolder"/"$Session"."$Hemisphere"."$wbname".native.shape.gii
             fi
 
@@ -436,6 +438,28 @@ for Hemisphere in L R ; do
         ${CARET7DIR}/wb_command -surface-affine-regression "$AtlasSpaceFolder"/"$NativeFolder"/${Session}.${Hemisphere}.sphere.native.surf.gii "$AtlasSpaceFolder"/"$NativeFolder"/${Session}.${Hemisphere}.sphere.reg.reg_LR.native.surf.gii "$AtlasSpaceFolder"/"$NativeFolder"/rotate.${Hemisphere}.mat
         ${CARET7DIR}/wb_command -surface-apply-affine "$AtlasSpaceFolder"/"$NativeFolder"/${Session}.${Hemisphere}.sphere.native.surf.gii "$AtlasSpaceFolder"/"$NativeFolder"/rotate.${Hemisphere}.mat "$AtlasSpaceFolder"/"$NativeFolder"/${Hemisphere}.sphere_rot.surf.gii
         ${CARET7DIR}/wb_command -surface-modify-sphere "$AtlasSpaceFolder"/"$NativeFolder"/${Hemisphere}.sphere_rot.surf.gii 100 "$AtlasSpaceFolder"/"$NativeFolder"/"$Session"."$Hemisphere".sphere.rot.native.surf.gii
+
+        # SO(3) data-driven initial rotation (so3_sulc_align.py) - TH 2026
+        # Refine the affine init above with the rigid rotation maximising native sulc vs refsulc correlation,
+        # so MSMSulc starts globally aligned (a badly rotated init made MSMSulc level 3 hang in rat).
+        # Self-guarding: keeps the affine init when it is already best, or when the script fails.
+        SO3_SCRIPT="${HCPPIPEDIR}/PostFreeSurfer/scripts/so3_sulc_align.py"
+        if [[ "$RegName" == "MSMSulc" && -f "$SO3_SCRIPT" ]] ; then
+            SO3_ROT="$AtlasSpaceFolder"/"$NativeFolder"/"$Session"."$Hemisphere".sphere.rot.native.surf.gii
+            SO3_TMP="${SO3_ROT%.surf.gii}.so3tmp.surf.gii"   # must end in .surf.gii for nibabel
+            if python3 "$SO3_SCRIPT" \
+                --in-sphere "$SO3_ROT" \
+                --in-data "$AtlasSpaceFolder"/"$NativeFolder"/"$Session"."$Hemisphere".sulc.native.shape.gii \
+                --ref-sphere "$AtlasSpaceFolder"/"$Session"."$Hemisphere".sphere."$HighResMesh"k_fs_LR.surf.gii \
+                --ref-data "$AtlasSpaceFolder"/"$Session"."$Hemisphere".refsulc."$HighResMesh"k_fs_LR.shape.gii \
+                --out-sphere "$SO3_TMP" \
+                --out-matrix "$AtlasSpaceFolder"/"$NativeFolder"/MSMSulc/${Hemisphere}.so3init.mat ; then
+                mv -f "$SO3_TMP" "$SO3_ROT"
+            else
+                log_Warn "so3_sulc_align.py failed for $Session $Hemisphere; keeping the affine init"
+                rm -f "$SO3_TMP"
+            fi
+        fi
 
         rm -f "$AtlasSpaceFolder"/"$NativeFolder"/${Hemisphere}.sphere_rot.surf.gii rotate.${Hemisphere}.mat
     fi #end TIMEPOINT_STAGE2 condition
