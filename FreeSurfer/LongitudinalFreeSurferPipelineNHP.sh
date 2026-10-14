@@ -1,0 +1,338 @@
+#!/bin/bash
+
+#~ND~FORMAT~MARKDOWN~
+#~ND~START~
+#
+# # LongitudinalFreeSurferPipelineNHP.sh
+#
+# Longitudinal FreeSurfer (FS7+) for NHP: within-subject template (base) and longitudinal timepoints (long) from
+# timepoints processed cross-sectionally by FreeSurferPipelineNHP.sh with FS7. Like FreeSurferPipelineNHP.sh, all
+# FreeSurfer processing is done in the scaled space (<Session>/T1w/<Session>_scaled): the NHP replacements of the
+# recon-all steps (IntensityCorNHP, PreFS-mask skull strip, FNIRT-based GCA registration, SubcortSegmentNHP, species
+# avgcurv, gray/white statistics settings, -hires surfaces, optional high-myelin) are applied to the base and to
+# the timepoints; the remaining steps are recon-all.v7.hiresNHP -base/-long.
+#
+# Folders follow the HCP longitudinal convention (LongitudinalFreeSurferPipeline.sh):
+#   base:      <StudyFolder>/<Subject>.long.<Template>/T1w/<Template>
+#   timepoint: <StudyFolder>/<Session>.long.<Template>/T1w/<Session>.long.<Template>
+# The outputs of this script are in the scaled space; the rescale to native space and the FSFinish steps are a
+# separate stage (to do).
+#
+# ## Author(s)
+#
+# * Takuya Hayashi, RIKEN Center for Biosystems Dynamics Research (2026)
+#
+# ## License
+#
+# See the [LICENSE](https://github.com/Washington-University/Pipelines/blob/master/LICENSE.md) file
+#
+#~ND~END~
+
+set -eu
+
+pipedirguessed=0
+if [[ "${HCPPIPEDIR:-}" == "" ]]
+then
+    pipedirguessed=1
+    export HCPPIPEDIR="$(dirname -- "$0")/.."
+fi
+
+source "${HCPPIPEDIR}/global/scripts/debug.shlib" "$@"         # Debugging functions; also sources log.shlib
+source "$HCPPIPEDIR/global/scripts/newopts.shlib" "$@"
+source "${HCPPIPEDIR}/global/scripts/fs_version.shlib"      # Provides validate_freesurfer_version
+
+opts_SetScriptDescription "Longitudinal FreeSurfer (FS7+) for NHP: base and timepoints in the scaled space"
+
+opts_AddMandatory '--path' 'StudyFolder' 'path' "study folder containing the cross-sectional sessions"
+opts_AddMandatory '--subject' 'SubjectID' 'subject' "subject ID (the base folder is <path>/<subject>.long.<template>)"
+opts_AddMandatory '--sessions' 'Sessions' 'sessions' "@ separated list of the cross-sectional session (timepoint) IDs"
+opts_AddMandatory '--longitudinal-template' 'TemplateID' 'template-id' "longitudinal template (base) ID"
+opts_AddMandatory '--species' 'Species' 'species' "species (as in SetUpSPECIES.sh / SetUpFSNHP.sh)"
+opts_AddMandatory '--scale-factor' 'ScaleFactor' 'number' "brain scale factor (BrainScaleFactor in SetUpSPECIES.sh), as used for the sessions"
+opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "high-myelin white-surface correction: NONE (default), AUTO (recommended species factor HighMyelinFactor of SetUpFSNHP.sh) or a factor" "NONE"
+opts_AddOptional '--use-T2w' 'UseT2wString' 'boolean' "use the T2w for the pial refinement (default TRUE)" "TRUE"
+opts_AddOptional '--long-gwstats' 'LongGWStats' 'CROSS|BASE|LONG' "gray/white statistics (surf/autodet.gw.stats.?h.dat) for the white/pial of the timepoints: CROSS (default) the timepoint's cross-sectional ones (each scan's contrast; for protocol/scanner changes and harmonized studies), BASE the template's (same thresholds for all timepoints; same protocol), LONG FreeSurfer's (re-estimated around ?h.orig = the template white, which overestimates gray_mean and thins the cortex)" "CROSS"
+opts_AddOptional '--start-stage' 'StartStage' 'stage' "TEMPLATE (default), TEMPLATEPIAL (resume the template at its pial), TIMEPOINTS or NATIVE" "TEMPLATE"
+opts_AddOptional '--end-stage' 'EndStage' 'stage' "TEMPLATE, TIMEPOINTS or NATIVE (default)" "NATIVE"
+
+opts_ParseArguments "$@"
+
+if ((pipedirguessed)); then
+    log_Err_Abort "HCPPIPEDIR is not set, you must first source your edited copy of Examples/Scripts/SetUpHCPPipeline.sh"
+fi
+opts_ShowValues
+UseT2w=$(opts_StringToBool "$UseT2wString")
+
+validate_freesurfer_version
+if [[ ${freesurfer_primary_version} -lt 7 ]]; then
+    log_Err_Abort "LongitudinalFreeSurferPipelineNHP.sh needs FreeSurfer 7 or later (found ${freesurfer_version})"
+fi
+export FS_V8_XOPTS=0
+PipelineScripts=${HCPPIPEDIR_FS}
+
+set +u   # SetUpFSNHP.sh is not written for set -u
+source "$HCPPIPEDIR"/FreeSurfer/custom/SetUpFSNHP.sh "$Species" 0 0 "$ScaleFactor" > /dev/null
+set -u
+
+if [[ "$HighMyelin" == "AUTO" ]]; then HighMyelin="${HighMyelinFactor:-NONE}"; fi
+high_myelin_args=()
+if [[ -n "$HighMyelin" && "$HighMyelin" != "NONE" ]]; then
+    high_myelin_args=(-high-myelin "$HighMyelin")
+    [[ -n "${HighMyelinLabelDir:-}" ]] && high_myelin_args+=(-high-myelin-label-dir "$HighMyelinLabelDir")
+fi
+log_Msg "high-myelin: ${HighMyelin}"
+
+Sessions=(${Sessions//@/ })
+if (( ${#Sessions[@]} < 2 )); then log_Err_Abort "need two or more sessions (--sessions=a@b...)"; fi
+LongDIR="$StudyFolder/$SubjectID.long.$TemplateID/T1w"     # SUBJECTS_DIR of the base and of the timepoints
+BaseDIR="$LongDIR/$TemplateID"
+mkdir -p "$LongDIR"
+LF="$LongDIR/LongitudinalFreeSurferPipelineNHP.log"
+
+base_from_pial=0
+case "$LongGWStats" in CROSS|BASE|LONG) ;; *) log_Err_Abort "unknown --long-gwstats $LongGWStats" ;; esac
+case "$StartStage" in TEMPLATE) start_stage=0 ;; TEMPLATEPIAL) start_stage=0; base_from_pial=1 ;; TIMEPOINTS) start_stage=1 ;; NATIVE) start_stage=2 ;; *) log_Err_Abort "unknown --start-stage $StartStage" ;; esac
+case "$EndStage" in TEMPLATE) end_stage=0 ;; TIMEPOINTS) end_stage=1 ;; NATIVE) end_stage=2 ;; *) log_Err_Abort "unknown --end-stage $EndStage" ;; esac
+
+run() {
+    echo -e "$(date)\n#===============================\n$*\n" |& tee -a "$LF"
+    "$@" |& tee -a "$LF"
+    local rc=${PIPESTATUS[0]}
+    [ $rc = 0 ] || log_Err_Abort "failed (rc=$rc): $*"
+}
+
+# expert options for recon-all (same species settings as FreeSurferPipelineNHP.sh, FS7)
+XOPTS="$LongDIR/$TemplateID.expert.opts"
+rm -f "$XOPTS"
+for cmd in mri_normalize mri_segment mri_fill mris_inflate1 mris_inflate2 mris_smooth mris_register; do
+    cmd_args=${cmd}_args
+    if [[ -n "${!cmd_args:-}" ]]; then echo "$cmd ${!cmd_args}" >> "$XOPTS"; fi
+done
+[[ -n "${FS7_BBRArgs:-}" && -z "${bbregister_args:-}" ]] && echo "bbregister ${FS7_BBRArgs}" >> "$XOPTS"
+touch "$XOPTS"
+RA=(recon-all.v7.hiresNHP -sd "$LongDIR" -hires -expert "$XOPTS" -xopts-overwrite)
+[[ -n "${FS7_MaxThickness:-}" ]] && RA+=(-max-thickness "$FS7_MaxThickness")
+if [[ -n "${GCSdir:-}" && -n "${GCS:-}" ]]; then RA_GCS=(-gcs-dir "$GCSdir" -gcs "$GCS"); else RA_GCS=(); fi
+
+# ---- timepoints: the scaled cross-sectional FS7 subjects ----------------------------------------------------------
+TPargs=()
+for s in "${Sessions[@]}"; do
+    cross="$StudyFolder/$s/T1w/${s}_scaled"
+    [ -d "$cross" ] || log_Err_Abort "$cross not found (run FreeSurferPipelineNHP.sh with FS7 for $s first)"
+    for f in mri/norm.mgz mri/orig.mgz mri/brainmask.mgz mri/wm.mgz surf/lh.white surf/rh.white; do
+        [ -e "$cross/$f" ] || log_Err_Abort "missing $cross/$f"
+    done
+    stamp=$(cat "$cross"/scripts/build-stamp.txt 2>/dev/null || true)
+    [[ "$stamp" =~ -[7-9]\.[0-9]+\.[0-9]+ ]] || log_Err_Abort "$s was not processed with FreeSurfer 7+ ($stamp); re-run it cross-sectionally with FS7"
+    ln -sfn "$cross" "$LongDIR/$s"
+    TPargs+=(-tp "$s")
+done
+
+# ---- helpers ------------------------------------------------------------------------------------------------------
+# NHP replacement of -nuintensitycor (IntensityCorNHP.sh) with a given brain mask
+nhp_nu() {   # <subjdir> <mask.mgz>
+    local d=$1 mask=$2
+    run mri_binarize --i "$mask" --min 1 --o "$d"/mri/brainmask.conf.mgz
+    run "$PipelineScripts"/IntensityCorNHP.sh --input "$d"/mri/orig.mgz --brainmask "$d"/mri/brainmask.conf.mgz --output "$d"/mri/nu.mgz \
+        --type T1 --method "${IntensityCor:-FAST}" --smoothing "${BiasFieldFastSmoothingSigma:-20}" --strongbias "${StrongBias:-FALSE}"
+}
+# transfer the voxels set to 255 (WM skeleton, manual fills) of another wm.mgz, mapped with an LTA
+transfer_wm255() {   # <subjdir> <src wm.mgz> <lta src->subj>
+    local d=$1 src=$2 lta=$3
+    run mri_vol2vol --mov "$src" --targ "$d"/mri/wm.mgz --lta "$lta" --nearest --o "$d"/mri/wm.transfer.mgz
+    run mri_mask -transfer 255 "$d"/mri/wm.mgz "$d"/mri/wm.transfer.mgz "$d"/mri/wm.mgz
+    rm -f "$d"/mri/wm.transfer.mgz
+}
+species_gwstats() {   # <subjid>
+    run "$PipelineScripts"/AutoDetGWStatsNHP.sh "$LongDIR" "$1" "${FS7_AutoDetVariableSigma:-NONE}" ${FS7_AutoDetArgs:-}
+}
+t1w_any="$StudyFolder/${Sessions[0]}/T1w/T1w_acpc_dc_restore.nii.gz"   # only for the SubcortSegmentNHP interface
+real2fs="$StudyFolder/${Sessions[0]}/T1w/xfms/real2fs.world.mat"
+
+# ---- TEMPLATE (base) ----------------------------------------------------------------------------------------------
+if (( start_stage <= 0 && end_stage >= 0 )); then
+    log_Msg "Template $TemplateID from ${Sessions[*]}"
+    RB=("${RA[@]}" -base "$TemplateID" "${TPargs[@]}")
+  if ((! base_from_pial)); then
+    rm -rf "$BaseDIR"
+    run "${RB[@]}" -base-init -motioncor                         # rca-base-init: orig, norm_template, brainmask_template, LTAs
+
+    nhp_nu "$BaseDIR" "$BaseDIR"/mri/brainmask_template.mgz
+    run "${RB[@]}" -normalization
+    run mri_mask "$BaseDIR"/mri/T1.mgz "$BaseDIR"/mri/brainmask_template.mgz "$BaseDIR"/mri/brainmask.mgz   # union of the timepoint masks
+    run "$PipelineScripts"/Conf2GCAReg_FNIRTbasedNHP.sh "$LongDIR" "$TemplateID" "$GCAdir/$GCA"
+    run "${RB[@]}" -calabel -gca-dir "$GCAdir" -gca "$GCA" -normalization2 -maskbfs
+
+    # wm: NHP segmentation, plus the 255 voxels (WM skeleton, edits) of every timepoint
+    run "$PipelineScripts"/SubcortSegmentNHP.sh "$LongDIR" "$TemplateID" "$t1w_any" NONE "$real2fs" ${mri_segment_args:-}
+    for s in "${Sessions[@]}"; do
+        transfer_wm255 "$BaseDIR" "$LongDIR/$s/mri/wm.mgz" "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta"
+    done
+
+    run "${RB[@]}" -fill -tessellate -smooth1 -inflate1 -qsphere -fix -autodetgwstats
+    species_gwstats "$TemplateID"
+    run "${RB[@]}" "${high_myelin_args[@]}" -white-preaparc -cortex-label -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
+        -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${RA_GCS[@]}"
+
+  fi   # ! base_from_pial
+    # T2 for the pial refinement: mean of the timepoint T2 (normalized, masked) in the template space.
+    # recon-all refuses T2/FLAIR with -base, so the T1 pial is made by recon-all and the T2 refinement is the
+    # FS7 recon-all T2pial placement run directly (mris_place_surface --mmvol)
+    base_t2=0
+    if ((UseT2w)); then
+        t2list=()
+        for s in "${Sessions[@]}"; do
+            if [ -e "$LongDIR/$s/mri/T2.mgz" ]; then
+                run mri_vol2vol --mov "$LongDIR/$s/mri/T2.mgz" --targ "$BaseDIR"/mri/orig.mgz \
+                    --lta "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta" --cubic --o "$BaseDIR/mri/T2.$s.mgz"
+                t2list+=("$BaseDIR/mri/T2.$s.mgz")
+            fi
+        done
+        if (( ${#t2list[@]} > 0 )); then
+            run mri_concat "${t2list[@]}" --mean --o "$BaseDIR"/mri/T2.mgz
+            rm -f "${t2list[@]}"
+            base_t2=1
+        fi
+    fi
+    run "${RB[@]}" -pial
+    if ((base_t2)); then
+        pushd "$BaseDIR"/mri > /dev/null
+        for hemi in lh rh; do
+            run mris_place_surface --adgws-in ../surf/autodet.gw.stats.$hemi.dat --seg aseg.presurf.mgz --wm wm.mgz --threads 1 \
+                --invol brain.finalsurfs.mgz --$hemi --i ../surf/$hemi.pial.T1 --o ../surf/$hemi.pial.T2 --pial --nsmooth 0 \
+                --rip-label ../label/$hemi.cortex+hipamyg.label --pin-medial-wall ../label/$hemi.cortex.label \
+                --white-surf ../surf/$hemi.white --aparc ../label/$hemi.aparc.annot --repulse-surf ../surf/$hemi.white --mmvol T2.mgz T2
+            ln -sf $hemi.pial.T2 ../surf/$hemi.pial
+            run mris_place_surface --curv-map ../surf/$hemi.pial 2 10 ../surf/$hemi.curv.pial
+            run mris_place_surface --area-map ../surf/$hemi.pial ../surf/$hemi.area.pial
+            run mris_place_surface --thickness ../surf/$hemi.white ../surf/$hemi.pial 20 5 ../surf/$hemi.thickness
+            (cd ../surf && run mris_calc -o $hemi.area.mid $hemi.area add $hemi.area.pial && run mris_calc -o $hemi.area.mid $hemi.area.mid div 2)
+        done
+        popd > /dev/null
+    fi
+    run "${RB[@]}" -cortribbon
+    # the timepoints (rca-long-tp-init) start from the base aseg.mgz, which the NHP stream does not make;
+    # use aseg.auto.mgz as RescaleVolumeAndSurfaceNHP.sh does for cross-sectional subjects
+    [ -e "$BaseDIR"/mri/aseg.mgz ] || cp "$BaseDIR"/mri/aseg.auto.mgz "$BaseDIR"/mri/aseg.mgz
+    log_Msg "Template $TemplateID done"
+fi
+
+# a native stage already ran: the scaled template is <Template>_scaled; the timepoints need it as <Template>
+if (( start_stage <= 1 && end_stage >= 1 )) && [ -d "$LongDIR/${TemplateID}_scaled" ]; then
+    log_Msg "restoring the scaled template from ${TemplateID}_scaled"
+    rm -rf "$BaseDIR"; mv "$LongDIR/${TemplateID}_scaled" "$BaseDIR"
+fi
+
+# ---- TIMEPOINTS (long) --------------------------------------------------------------------------------------------
+if (( start_stage <= 1 && end_stage >= 1 )); then
+    for s in "${Sessions[@]}"; do
+        L="$s.long.$TemplateID"
+        LD="$LongDIR/$L"
+        log_Msg "Timepoint $L"
+        RL=("${RA[@]}" -long "$s" "$TemplateID")
+        rm -rf "$LD"
+        run "${RL[@]}" -motioncor                                  # rca-long-tp-init + longmc: cross orig in the template space
+
+        nhp_nu "$LD" "$BaseDIR"/mri/brainmask.mgz
+        run "${RL[@]}" -normalization -skullstrip                   # brainmask from the base
+        run "$PipelineScripts"/Conf2GCAReg_FNIRTbasedNHP.sh "$LongDIR" "$L" "$GCAdir/$GCA"
+        run "${RL[@]}" -calabel -gca-dir "$GCAdir" -gca "$GCA" -normalization2 -maskbfs
+
+        run "$PipelineScripts"/SubcortSegmentNHP.sh "$LongDIR" "$L" "$t1w_any" NONE "$real2fs" ${mri_segment_args:-}
+        transfer_wm255 "$LD" "$LongDIR/$s/mri/wm.mgz" "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta"
+
+        run "${RL[@]}" -fill -autodetgwstats
+        case "$LongGWStats" in
+            LONG)  species_gwstats "$L" ;;
+            CROSS) for hemi in lh rh; do cp "$LongDIR/$s/surf/autodet.gw.stats.$hemi.dat" "$LD/surf/autodet.gw.stats.$hemi.dat"; done ;;
+            BASE)  for hemi in lh rh; do cp "$BaseDIR/surf/autodet.gw.stats.$hemi.dat" "$LD/surf/autodet.gw.stats.$hemi.dat"; done ;;
+        esac
+        log_Msg "gray/white statistics of $L: $LongGWStats"
+        run "${RL[@]}" "${high_myelin_args[@]}" -white-preaparc -cortex-label -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
+            -jacobian_white -cortparc "${RA_GCS[@]}"
+
+        pialflags=(-cortribbon -pial)
+        if ((UseT2w)) && [[ -e "$LongDIR/$s/mri/orig/T2raw.mgz" && -e "$LongDIR/$s/mri/transforms/T2raw.lta" ]]; then
+            # T2: cross registration (T2raw -> cross orig) then cross -> template; normalized with the new white
+            run mri_concatenate_lta "$LongDIR/$s/mri/transforms/T2raw.lta" "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta" "$LD"/mri/transforms/T2raw_to_long.lta
+            pushd "$LD"/mri > /dev/null
+            run mri_convert -odt float -at transforms/T2raw_to_long.lta -rt cubic -ns 1 -rl orig.mgz "$LongDIR/$s/mri/orig/T2raw.mgz" T2.prenorm.mgz
+            mri_normalize -sigma 0.5 -nonmax_suppress 0 -min_dist 1 -aseg aseg.presurf.mgz \
+                -surface ../surf/lh.white identity.nofile -surface ../surf/rh.white identity.nofile T2.prenorm.mgz T2.norm.mgz |& tee -a "$LF" || true
+            [ -e T2.norm.mgz ] || log_Err_Abort "$LD/mri/T2.norm.mgz not created"
+            run mri_mask -T 1 T2.norm.mgz brain.finalsurfs.mgz T2.mgz
+            popd > /dev/null
+            pialflags+=(-T2pial)
+        fi
+        run "${RL[@]}" "${pialflags[@]}"
+        log_Msg "Timepoint $L done"
+    done
+fi
+
+# ---- NATIVE: rescale the base and the timepoints to the native space, FSFinish steps --------------------------------
+# The NHP scaling is a pure scale S about the world origin (xfms/real2fs.world.mat, the same for all sessions), so the
+# native template-space images are the FS ones with the sform divided by S (no resampling): rawavg (the PreFS
+# bias-corrected T1w mapped to the template by longmc / rca-base-init) and the T2 (timepoint: T2raw mapped with the
+# cross registration; base: mean of the timepoint T2). RescaleVolumeAndSurfaceNHP.sh then makes the native FS
+# subject as for a cross-sectional run, keeping the scaled one as <id>_scaled.
+unscale() {   # <in.mgz> <out.nii.gz>
+    local tmp="${2%.nii.gz}"_scaledtmp.nii.gz
+    run mri_convert "$1" "$tmp"
+    run "$HCPPIPEDIR"/global/scripts/ScaleVolumeNHP.sh "$tmp" "$(echo "1 / $ScaleFactor" | bc -l)" "$2"
+    rm -f "$tmp"
+}
+native_one() {   # <FS subject id in LongDIR> <native T1w folder> <T2 in the scaled subject, relative path>
+    local id=$1 T1wDir=$2 t2rel=$3 d="$LongDIR/$1" t2src=NONE
+    # a previous (interrupted) rescale left the scaled subject as <id>_scaled: it is the source, restore it
+    if [ -d "$LongDIR/${id}_scaled" ] ; then
+        rm -rf "$d"
+        mv "$LongDIR/${id}_scaled" "$d"
+    fi
+    if ((UseT2w)) && [ -e "$d/$t2rel" ]; then t2src="$d/$t2rel"; fi
+    mkdir -p "$T1wDir"/xfms
+    cp -p "$real2fs" "$T1wDir"/xfms/real2fs.world.mat
+    local t1src="$d"/mri/rawavg.mgz
+    [ -e "$t1src" ] || t1src="$d"/mri/orig.mgz
+    unscale "$t1src" "$T1wDir"/T1w_acpc_dc_restore.nii.gz
+    unscale "$d"/mri/brainmask.mgz "$T1wDir"/brainmask_fs_unscaled.nii.gz
+    run fslmaths "$T1wDir"/brainmask_fs_unscaled.nii.gz -bin "$T1wDir"/brainmask_fs.nii.gz
+    run applywarp --interp=nn -i "$T1wDir"/brainmask_fs.nii.gz -r "$T1wDir"/T1w_acpc_dc_restore.nii.gz --premat="$FSLDIR"/etc/flirtsch/ident.mat -o "$T1wDir"/brainmask_fs.nii.gz
+    run fslmaths "$T1wDir"/T1w_acpc_dc_restore.nii.gz -mas "$T1wDir"/brainmask_fs.nii.gz "$T1wDir"/T1w_acpc_dc_restore_brain.nii.gz
+    rm -f "$T1wDir"/brainmask_fs_unscaled.nii.gz
+    local t2native=NONE t2type=NONE
+    if [[ "$t2src" != NONE && -e "$t2src" ]]; then
+        unscale "$t2src" "$T1wDir"/T2w_acpc_dc_restore.nii.gz
+        t2native="$T1wDir"/T2w_acpc_dc_restore.nii.gz; t2type=T2
+    fi
+    # inputs RescaleVolumeAndSurfaceNHP.sh expects in the scaled subject: orig/001.mgz (QC, the cross-sectional FS
+    # input) and orig/<T2>raw.mgz (geometry of the T2 transform)
+    [ -e "$d"/mri/orig/001.mgz ] || { mkdir -p "$d"/mri/orig; cp "$t1src" "$d"/mri/orig/001.mgz; }
+    if [[ "$t2native" != NONE && ! -e "$d"/mri/orig/T2raw.mgz ]]; then cp "$t2src" "$d"/mri/orig/T2raw.mgz; fi
+    run "$PipelineScripts"/RescaleVolumeAndSurfaceNHP.sh "$LongDIR" "$id" "$T1wDir"/xfms/real2fs.world.mat "$T1wDir"/T1w_acpc_dc_restore.nii.gz "$t2native" "$t2type" _scaled
+    # FSFinish: eye.dat, T2w->T1w (the T2 is already in the template space: identity), surfaces in rawavg space
+    local m="$d"/mri
+    mkdir -p "$m"/transforms
+    printf '%s\n1\n1\n1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\nround\n' "$id" > "$m"/transforms/eye.dat
+    [[ "$t2native" != NONE ]] && cp "$FSLDIR"/etc/flirtsch/ident.mat "$m"/transforms/T2wtoT1w.mat
+    export SUBJECTS_DIR="$LongDIR"
+    run tkregister2 --mov "$m"/rawavg.mgz --targ "$m"/orig.mgz --noedit --regheader --reg "$m"/transforms/orig2rawavg.dat
+    for hemi in lh rh; do for surf in white pial; do
+        run mri_surf2surf --s "$id" --sval-xyz "$surf" --reg "$m"/transforms/orig2rawavg.dat --tval-xyz "$m"/rawavg.mgz \
+            --tval "$d"/surf/"$hemi"."$surf".deformed --surfreg "$surf" --hemi "$hemi"
+    done; done
+}
+if (( end_stage >= 2 )); then
+    log_Msg "Native space: template $TemplateID"
+    native_one "$TemplateID" "$LongDIR" mri/T2.mgz
+    for s in "${Sessions[@]}"; do
+        L="$s.long.$TemplateID"
+        log_Msg "Native space: timepoint $L"
+        T1wL="$StudyFolder/$L/T1w"
+        native_one "$L" "$T1wL" mri/T2.prenorm.mgz
+        # HCP longitudinal layout: the timepoint FS subjects go to <Session>.long.<Template>/T1w
+        rm -rf "$T1wL/$L" "$T1wL/${L}_scaled"
+        mv "$LongDIR/$L" "$LongDIR/${L}_scaled" "$T1wL"/
+    done
+fi
+
+log_Msg "Completed"
