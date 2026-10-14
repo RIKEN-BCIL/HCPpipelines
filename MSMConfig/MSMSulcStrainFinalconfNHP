@@ -1,7 +1,7 @@
 --simval=3,2,2,2
 --sigma_in=0,0,0,0
 --sigma_ref=0,0,0,0
---lambda=0,7.5,5,5
+--lambda=0,0.1,0.075,0.075
 --it=50,10,15,15
 --opt=AFFINE,DISCRETE,DISCRETE,DISCRETE
 --CPgrid=6,2,3,4

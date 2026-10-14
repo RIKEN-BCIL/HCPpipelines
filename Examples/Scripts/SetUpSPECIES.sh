@@ -94,7 +94,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
     FuncWMProjAbs="1"            # fMRI wm-proj-abs for FreeSurferBBR-based EPI-to-T1w registration
 
     #PreFreeSurferPipeLineBatch.sh
-    BrainSize="60"               # BrainSize in mm, distance bewteen top of FOV and bottom of brain
+    BrainSize="110"              # BrainSize in mm, distance bewteen top of FOV and bottom of brain
     betcenter="46,53,52"         # comma separated voxel coordinates in T1wTemplate2mm
     betbiasfieldcor="TRUE"       # indicates whether to correct bias field for BET (TRUE or FALSE)
     betradius="45"               # brain radius for bet
@@ -103,7 +103,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
 
     FNIRTConfig=${FSLDIR}/etc/flirtsch/T1_2_MNI152_2mm.cnf #FNIRT 2mm T1w Config  High resolution warping, optimized regularization
     TopupConfig="${HCPPIPEDIR_Config}/b02b0.cnf" #Config for topup or "NONE" if not used
-    BiasFieldSmoothingSigma="4.0"
+    BiasFieldSmoothingSigma="5.0"
     T1wTemplate="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_${StrucRes}mm.nii.gz"  
     T1wTemplateBrain="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_${StrucRes}mm_brain.nii.gz" 
     T1wTemplate2mm="${HCPPIPEDIR_Templates}/NHP_NNP/${BrainTemplate}/MNINonLinear/${BrainTemplate}_T1w_1.6mm.nii.gz"  
@@ -280,7 +280,7 @@ elif [[ "$SPECIES" == *Macaque* ]] ; then
     LowResMeshes="32@10"        #Needs to match what is in PostFreesurfer
     GrayordinatesResolution="1.2" #Needs to match what is in PostFreeSurfer. 
     InflateScale="1"
-    MSMSulcConf="MSMSulcStrainFinalconfMacaque"
+    MSMSulcConf="MSMSulcStrainFinalconfNHP"
     FlatMapRootName="$BrainTemplate"
 
     # FS BBR in DiffusionPreprocPipeline
@@ -335,7 +335,7 @@ elif [[ "$SPECIES" = Marmoset ]] ; then
     LowResMeshes="32@10@4"        # Needs to match what is in PostFreeSurfer. The last two is used for dMRI & fMRI 
     GrayordinatesResolution="0.8" #Needs to match what is in PostFreeSurfer. 
     InflateScale="1"
-    MSMSulcConf=MSMSulcStrainFinalconfMacaque
+    MSMSulcConf=MSMSulcStrainFinalconfNHP
     FlatMapRootName="$BrainTemplate"
 
     # FS BBR in DiffusionPreprocPipeline
@@ -384,7 +384,7 @@ elif [[ "$SPECIES" = NightMonkey ]] ; then #NightMokey added by Takuya Hayashi, 
     LowResMeshes="32@10" #Needs to match what is in PostFreeSurfer
     GrayordinatesResolution="1.0" #Needs to match what is in PostFreeSurfer. 
     InflateScale="2.5"
-    MSMSulcConf=MSMSulcStrainFinalconfMacaque
+    MSMSulcConf=MSMSulcStrainFinalconfNHP
 
     # FS BBR in DiffusionPreprocPipeline
     FSBBRDIFF=TRUE
