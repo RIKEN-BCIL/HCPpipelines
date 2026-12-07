@@ -986,7 +986,12 @@ replace_white_surface() {
 	mkdir -p "$FS"/surf/pre_highmyelin
 	for hemi in lh rh ; do
 		for surf in white pial ; do
-			[ -e "$FS"/surf/pre_highmyelin/$hemi.$surf ] || cp -pL "$FS"/surf/$hemi.$surf "$FS"/surf/pre_highmyelin/$hemi.$surf
+			# only back up what is there: a surface may have been removed deliberately to force
+			# its regeneration (e.g. a stale pial that no longer matches the white), and a rerun
+			# must not abort on the missing source
+			[ -e "$FS"/surf/pre_highmyelin/$hemi.$surf ] && continue
+			[ -e "$FS"/surf/$hemi.$surf ] || continue
+			cp -pL "$FS"/surf/$hemi.$surf "$FS"/surf/pre_highmyelin/$hemi.$surf
 		done
 		# FS6 subjects lack ?h.orig.premesh, which FS7 -autodetgwstats reads; alias it to the reused ?h.orig
 		[ -e "$FS"/surf/$hemi.orig.premesh ] || ln -sf $hemi.orig "$FS"/surf/$hemi.orig.premesh
