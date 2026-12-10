@@ -95,7 +95,13 @@ log_Msg "GrayordinatesResolutions: ${GrayordinatesResolutions}"
 # Determine the FreeSurfer version that produced these surfaces, as recorded in
 # the subject's build-stamp.txt (not the currently-loaded FREESURFER_HOME). Some
 # operations below depend on the FreeSurfer version used to generate the data.
-validate_freesurfer_version "$T1wFolder"/"$Session"/scripts/build-stamp.txt
+# Use the FreeSurfer folder the caller passed rather than rebuilding the path from
+# Session. In TEMPLATE mode the launcher passes --session=<first timepoint> while the
+# FreeSurfer directory is named after the longitudinal template, so "$T1wFolder"/"$Session"
+# does not exist and the run aborts. --freesurfer-folder already holds the correct absolute
+# path and is what the rest of this script uses (see the c_ras block below), so this is
+# correct for cross-sectional, timepoint and template modes alike.
+validate_freesurfer_version "$FreeSurferFolder"/scripts/build-stamp.txt
 
 #Make some folders for this and later scripts
 if [ ! -e "$T1wFolder"/"$NativeFolder" ] ; then
