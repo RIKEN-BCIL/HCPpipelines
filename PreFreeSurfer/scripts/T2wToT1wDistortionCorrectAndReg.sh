@@ -102,7 +102,7 @@ opts_AddOptional '--seechospacing' 'SEEchoSpacing' 'value (seconds)' "effective 
 
 opts_AddOptional '--seunwarpdir' 'SEUnwarpDir' '{x,y,x-,y-} OR {i,j,i-,j-}' "direction of distortion of the SEPhase images according to *voxel* axes"
 
-opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "topup config file"
+opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged"
 
 opts_AddOptional '--gdcoeffs' 'GradientDistortionCoeffs' 'file' "gradient distortion coefficients (SIEMENS file)"
 

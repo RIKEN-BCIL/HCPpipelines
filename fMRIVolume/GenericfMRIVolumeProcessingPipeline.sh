@@ -132,7 +132,7 @@ opts_AddOptional '--SEPhasePos2' 'SpinEchoPhaseEncodePositive2' 'file' "second p
 
 opts_AddOptional '--SEPhaseZero' 'SpinEchoPhaseEncodeZero' 'file' "zero-phase SE-EPI image" "NONE"
 
-opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "Which topup config file to use"
+opts_AddOptional '--topupconfig' 'TopupConfig' 'file' "Which topup config to use: topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged" "rule"
 
 opts_AddOptional '--seechospacing' 'SEEchoSpacing' 'number' "effective echo spacing of SE fieldmaps in seconds. Required for --dcmethod=${TOPUP_MISMATCHED_METHOD_OPT}."
 
