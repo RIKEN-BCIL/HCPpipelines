@@ -51,7 +51,7 @@ opts_AddOptional '--ofmap' 'DistortionCorrectionFieldOutput' 'image' "output sca
 
 opts_AddOptional '--ojacobian' 'JacobianOutput' 'image' "output Jacobian image (of the TOPUP warp field)"
 
-opts_AddOptional '--topupconfig' 'TopupConfig' 'path' "topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged" "rule"
+opts_AddOptional '--topupconfig' 'TopupConfig' 'rule|path' "topup configuration: 'rule' (or empty) derives it from the acquisition with topup_scale.sh (finest lambda = 5.710e-5*t_RO^2*s_PE^4, warpres/fwhm in phase-encode voxels; Hayashi et al.); a config file is passed to topup unchanged" "rule"
 
 opts_AddOptional '--usejacobian' 'UseJacobian' 'true or false' "Whether to apply the jacobian of the gradient non-linearity distortion correction.  Irrelevant if --gdcoeffs=NONE (Has nothing to do with the jacobian of the TOPUP warp field)"
 
@@ -632,6 +632,22 @@ if [ "$betspecieslabel" = 0 ]  ; then
     ${FSLDIR}/bin/bet ${WD}/Magnitude ${WD}/Magnitude_brain -f 0.35 -m #Brain extract the magnitude image
 else
     ${FSLDIR}/bin/bet4animal ${WD}/Magnitude ${WD}/Magnitude_brain -m -z $betspecieslabel #Brain extract the magnitude image
+fi
+
+# Quality control of the correction (topup_qc.sh): stretch K, minimum Jacobian (folding), field spread,
+# fine-scale roughness, <g^2>/ssd_0 and the safe-K verdict inside Magnitude_brain_mask, written to
+# Coefficents.topup_stretch_log with an HTML report (Coefficents.topup_scale.html). TopupField has been
+# multiplied by 2*pi above, so the field in Hz is passed explicitly. A failure here does not stop the pipeline.
+if [ -f ${WD}/Magnitude_brain_mask.nii.gz ] ; then
+    case $betspecieslabel in
+        0) qcspecies=human ;; 1) qcspecies=chimpanzee ;; 2) qcspecies=macaque ;;
+        3) qcspecies=marmoset ;; *) qcspecies=other ;;
+    esac
+    ${FSLDIR}/bin/fslmaths ${WD}/TopupField -div 6.283 ${WD}/TopupField_Hz
+    "${HCPPIPEDIR_Global}"/topup_qc.sh --in=${WD}/Coefficents --mask=${WD}/Magnitude_brain_mask \
+        --species=${qcspecies} --fout=${WD}/TopupField_Hz \
+        || log_Warn "topup_qc.sh failed; the correction itself is unaffected"
+    ${FSLDIR}/bin/imrm ${WD}/TopupField_Hz
 fi
 
 # copy images to specified outputs

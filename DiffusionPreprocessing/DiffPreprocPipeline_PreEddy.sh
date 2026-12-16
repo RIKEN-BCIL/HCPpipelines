@@ -131,7 +131,7 @@ opts_AddMandatory '--negData' 'NegInputImages' 'data_LR1@data_LR2@...data_LRn' "
 
 opts_AddMandatory '--echospacing' 'echospacing' 'Number in msec' "Echo spacing in msecs"
 
-opts_AddOptional '--topup-config-file' 'TopupConfig' 'Path' "File containing the FSL topup configuration. Defaults to b02b0.cnf in the HCP configuration directory '(as defined by HCPPIPEDIR_Config).'"
+opts_AddOptional '--topup-config-file' 'TopupConfig' 'rule|path' "topup configuration: 'rule' (the default) derives it from the acquisition (readout time and voxel size) with global/scripts/topup_scale.sh; a file given here is passed to topup unchanged"
 
 opts_AddOptional '--dwiname' 'DWIName' 'String' "Name to give DWI output directories. Defaults to Diffusion" "Diffusion"
 

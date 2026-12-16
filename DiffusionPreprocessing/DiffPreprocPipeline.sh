@@ -195,7 +195,7 @@ opts_AddOptional '--dof' 'DegreesOfFreedom' 'Number' "Degrees of Freedom for pos
 
 opts_AddOptional '--b0maxbval' 'b0maxbval' 'Value' "Volumes with a bvalue smaller than this value will be considered as b0s. Defaults to '${DEFAULT_B0_MAX_BVAL}'" "${DEFAULT_B0_MAX_BVAL}"
 
-opts_AddOptional '--topup-config-file' 'TopupConfig' 'Path' "File containing the FSL topup configuration. Defaults to b02b0.cnf in the HCP configuration directory '(as defined by HCPPIPEDIR_Config).'"
+opts_AddOptional '--topup-config-file' 'TopupConfig' 'rule|path' "topup configuration: 'rule' (the default) derives it from the acquisition (readout time and voxel size) with global/scripts/topup_scale.sh; a file given here is passed to topup unchanged"
 
 opts_AddOptional '--select-best-b0' 'SelectBestB0String' 'Boolean' "If set selects the best b0 for each phase encoding direction to pass on to topup rather than the default behaviour of using equally spaced b0's throughout the scan. The best b0 is identified as the least distorted (i.e., most similar to the average b0 after registration)." "False"
 
