@@ -131,4 +131,19 @@ else
 	fi
 fi
 
+# Quality control of the correction (topup_qc.sh): stretch K, minimum Jacobian (folding), field spread,
+# fine-scale roughness, <g^2>/ssd_0 and the safe-K verdict, written to topup_Pos_Neg_b0.topup_stretch_log
+# with an HTML report (topup_Pos_Neg_b0.topup_scale.html). A failure here does not affect the correction.
+if [ -f ${workingdir}/nodif_brain_mask.nii.gz ] ; then
+	case $SpeciesLabel in
+		0) qcspecies=human ;;
+		2) qcspecies=macaque ;;
+		*) qcspecies=$(echo "$SPECIES" | tr '[:upper:]' '[:lower:]') ;;
+	esac
+	echo " Running topup_qc"
+	"${HCPPIPEDIR}"/global/scripts/topup_qc.sh --in=${workingdir}/topup_Pos_Neg_b0 --mask=${workingdir}/nodif_brain_mask \
+		--species=${qcspecies} --imain=${workingdir}/Pos_Neg_b0 \
+		|| echo "run_topup.sh -- WARNING -- topup_qc.sh failed; the correction itself is unaffected"
+fi
+
 echo -e "\n END: run_topup"
