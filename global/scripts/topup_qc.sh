@@ -8,7 +8,7 @@
 #   min Jacobian     over every acqp row; also one voxel inside the mask
 #                    (6-neighbour erosion), which the safe limit is read on
 #   field dB         1st-99th centile spread of topup's field (Hz) in the mask
-#   ripple           mean |J - G(J)| in the mask, G a Gaussian of sigma 1 voxel: the
+#   roughness        mean |J - G(J)| in the mask, G a Gaussian of sigma 1 voxel: the
 #                    one-voxel fine structure of the stretch, which over-fitting raises
 #   safe K           species limit at the prescribed lambda, and the verdict
 #
@@ -67,7 +67,7 @@ Options:
                     [default: from the topup_scale.sh log]
   --iout=<img>      topup's corrected 4D output (--iout), for the after
                     pictures and the polarity-asymmetry map [default: from the log]
-  --mapout=<prefix> Also write <prefix>_ripple.nii.gz, the ripple map
+  --mapout=<prefix> Also write <prefix>_roughness.nii.gz, the map of the fine-scale roughness
   --report=<file>   Write the HTML report to this path
                     [default: <base>.topup_scale.html]
   --noreport        Do not write the report
@@ -75,7 +75,7 @@ Options:
 
 Writes <base>.topup_stretch_log (the numbers it prints) and, unless --noreport, one
 self-contained HTML page: the numbers, the polarities before and after, the
-field, the Jacobian, the ripple, the mask, the polarity asymmetry of the
+field, the Jacobian, its fine-scale roughness, the mask, the polarity asymmetry of the
 phase-encode derivative and, for a topup_scale.sh run, its configuration,
 command line and convergence. Pictures need matplotlib; any that cannot be
 drawn are left out and the measurement is unaffected.
@@ -215,7 +215,7 @@ mask, fout, coef, jacs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 m = load(mask) > 0
 e = binary_erosion(m, iterations=1)
 jmine = "%.4f" % min(float(load(f)[e].min()) for f in jacs) if e.any() else "-"
-# ripple of the first acqp row's Jacobian (2026-10-06): |J - G(J)|, G a Gaussian of sigma 1 voxel
+# fine-scale roughness of the first acqp row's Jacobian (2026-10-06): |J - G(J)|, G a Gaussian of sigma 1 voxel
 J0 = load(jacs[0]); r = np.abs(J0 - gaussian_filter(J0, 1.0))[m]
 rip = "%.4f %.4f" % (r.mean(), np.percentile(r, 99))
 f, src = load(fout), "fout"
@@ -279,27 +279,27 @@ OUTTXT=$(awk -v base="$IN" -v nj="$(echo "$JLIST" | wc -l)" -v jb="$(basename "$
     if (jmine != "")
         printf "    min Jacobian, 1 vox in   %.4f     (one voxel inside the mask; the safe limit is fitted on this)\n", jmine;
     printf "    extreme stretch / sd     %.1f       [at the prescribed lambda, medians: human 5.8, macaque 4.7]\n", (1 - jmin) / k;
-    printf "    ripple |J - G(J)|        %.4f     (mean in the mask; 99th centile %.3f; ripple / K %.2f)\n", rip, rip99, rip / k;
+    printf "    roughness |J - G(J)|     %.4f     (mean in the mask; 99th centile %.3f; roughness / K %.2f)\n", rip, rip99, rip / k;
     printf "                             [at the prescribed lambda, medians: human dMRI 0.008 (HCP-YA) to 0.016 (HARP),\n";
-    printf "                              macaque SE field map 0.036, marmoset dMRI 0.029. It rises as lambda falls:\n";
-    printf "                              compare it with runs of the same protocol, not across protocols]\n";
+    printf "                              macaque SE field map 0.036, marmoset dMRI 0.029. The roughness increases as\n";
+    printf "                              lambda decreases and depends on the protocol; compare runs of one protocol only]\n";
     # safe K at the prescribed lambda: lower end of the 95 % CI of the K at
     # which 5 % of runs would fold (human 0.19, macaque 0.25; other species get
     # the pooled non-human-primate value 0.23 as a guide)
     if (sp == "human") { ks = 0.19; kn = "human" }
     else if (sp ~ /^(macaque|monkey)$/) { ks = 0.25; kn = "macaque" }
-    else if (sp ~ /^(chimp|chimpanzee|marmoset|nightmonkey|owl)$/) { ks = 0.23; kn = "all non-human primates pooled; this species spans too little K for its own, a guide only" }
-    else if (sp != "") { ks = 0.23; kn = "all non-human primates pooled; not measured in this species, a guide only" }
+    else if (sp ~ /^(chimp|chimpanzee|marmoset|nightmonkey|owl)$/) { ks = 0.23; kn = "pooled over all non-human primates, because this species covers too narrow a range of K; indicative only" }
+    else if (sp != "") { ks = 0.23; kn = "pooled over all non-human primates, because it was not measured in this species; indicative only" }
     else ks = "";
     if (ks != "") {
         printf "    safe K                   %.2f       (%s)\n", ks, kn;
-        if (jmine != "" && jmine + 0 <= 0) v = "FOLDED one voxel inside the mask";
-        else if (nf > 0)     v = "folded only on the edge of the mask (inside, J_min " jmine "): check the mask there";
-        else if (k <= ks)    v = sprintf("within it, %.0f %% of the limit", 100 * k / ks);
-        else                 v = sprintf("BEYOND it by %.0f %%: no fold here, but the margin the fit leaves is gone", 100 * (k / ks - 1));
+        if (jmine != "" && jmine + 0 <= 0) v = "folding one voxel inside the mask";
+        else if (nf > 0)     v = "folding only at the edge of the mask (J_min one voxel inside " jmine "); the mask should be inspected there";
+        else if (k <= ks)    v = sprintf("below the safe limit (%.0f %% of it)", 100 * k / ks);
+        else                 v = sprintf("above the safe limit by %.0f %%; no folding occurred, but no margin against folding remains", 100 * (k / ks - 1));
         printf "                             %s\n", v;
     } else
-        printf "    safe K                   0.19 human, 0.25 macaque   (give --species to be judged)\n";
+        printf "    safe K                   0.19 human, 0.25 macaque   (give --species for an assessment)\n";
     if (lamused != "" && lamrule != "" && (log(lamused / lamrule) / log(10) < -0.5))
         printf "                             (the limit is for the prescribed lambda; this run is below it and folds sooner)\n";
     if (db != "")
@@ -389,24 +389,24 @@ if sd:
     # the repeats are compared before correction, so movement between them counts here
     # and not in ssd_0; when it outweighs the whole residual the split means nothing
     split = (", sigma^2 %.2e, m^2 %.2e" % (sig2, ssd0 - sig2) if sig2 < ssd0 else
-             "; the uncorrected repeats differ by more than ssd_0 (sigma^2 %.2e: they moved), "
-             "so it is not split" % sig2)
+             "; the uncorrected repeats differ by more than ssd_0 (sigma^2 %.2e, which indicates "
+             "movement between them), so ssd_0 is not decomposed" % sig2)
 else:
     split = "; one volume per polarity, so sigma^2 and m^2 cannot be separated"
 say("<g^2>/ssd_0 %.2f   (<g^2> %.3e, ssd_0 %.3e%s)" % (g2 / ssd0, g2, ssd0, split),
-    "%s volumes per polarity, at the lambda of this run. Higher means more field" % reps,
-    "structure against the residual. [3 T humans at the rule: spin-echo field maps",
-    "5.6-8.9, multiband diffusion b0 1.2-1.4.] A description, not a verdict; it",
-    "is per voxel, so compare runs of one protocol")
+    "%s volumes per polarity, at the lambda of this run. A higher value indicates more" % reps,
+    "field structure relative to the residual. [3 T humans at the rule: spin-echo field",
+    "maps 5.6-8.9, multiband diffusion b0 1.2-1.4.] The ratio describes the data and is",
+    "not a pass/fail criterion; it is per voxel, so compare runs of one protocol only")
 PYG2
 else
     echo "    gradient / residual      not measured (give --imain, the 4D input topup was given)" | tee -a "$STRETCH_LOG"
 fi
 
-# ---- the ripple map, on request
+# ---- the map of the fine-scale roughness, on request
 if [ -n "$MAPOUT" ]; then
     mkdir -p "$(dirname "$MAPOUT")"
-    python3 - "$MASK" "${MAPOUT}_ripple.nii.gz" $JLIST << 'PYRIP'
+    python3 - "$MASK" "${MAPOUT}_roughness.nii.gz" $JLIST << 'PYRIP'
 import sys, numpy as np, nibabel as nib
 from scipy.ndimage import gaussian_filter
 m = np.asanyarray(nib.load(sys.argv[1] + (".nii.gz" if not sys.argv[1].endswith((".nii", ".gz")) else "")).dataobj) > 0
@@ -415,7 +415,7 @@ J = J[..., 0] if J.ndim == 4 else J
 R = np.abs(J - gaussian_filter(J, 1.0)); R[~m] = 0
 nib.save(nib.Nifti1Image(R.astype(np.float32), ji.affine), sys.argv[2])
 PYRIP
-    echo "    ripple map               ${MAPOUT}_ripple.nii.gz"
+    echo "    roughness map            ${MAPOUT}_roughness.nii.gz"
 fi
 
 # -----------------------------------------------------------------------------
@@ -502,26 +502,26 @@ if sp and os.path.exists(sp):
                        ("minimum Jacobian", r"min Jacobian in brain\s+([-\d.]+)"),
                        ("folded voxels", r"folded voxels\s+(\d+)"),
                        ("extreme stretch / sd", r"extreme stretch / sd\s+([\d.]+)"),
-                       ("ripple |J − G(J)|", r"ripple \|J - G\(J\)\|\s+([\d.]+)"),
-                       ("gradient / residual ⟨g²⟩/ssd₀", r"<g\^2>/ssd_0\s+([\d.]+)"),
-                       ("field spread dB", r"field dB\s+([\d]+ Hz)"),
+                       ("fine-scale roughness |J − G(J)|", r"roughness \|J - G\(J\)\|\s+([\d.]+)"),
+                       ("gradient-to-residual ratio ⟨g²⟩/ssd₀", r"<g\^2>/ssd_0\s+([\d.]+)"),
+                       ("spread of the field, dB", r"field dB\s+([\d]+ Hz)"),
                        ("displacement", r"displacement\s+(.+?)\n"),
                        ("phase encode", r"phase encode\s+(.+?)\n"),
                        ("brain", r"brain\s+(\d+ mm3.*?)\n"),
-                       ("λ used vs prescribed", r"lambda actually used\s+(.+?)\n")):
+                       ("λ used, relative to the prescribed λ", r"lambda actually used\s+(.+?)\n")):
         m = re.search(pat, STXT)
         if m:
             SFACTS.append((label, " ".join(m.group(1).split())))
 
 VERDICT = []
 if "no folding." in TXT:
-    VERDICT.append(("ok", "The warp does not fold."))
+    VERDICT.append(("ok", "No voxel inside the mask has a Jacobian at or below zero, so the warp does not fold."))
 if "WARNING: the warp folds over" in TXT:
-    VERDICT.append(("bad", "The warp folds: voxel order reverses along the phase encode."))
+    VERDICT.append(("bad", "The Jacobian is at or below zero in at least one voxel, which indicates that the order of voxels along the phase-encode axis is reversed (folding)."))
 if "positive but very small" in TXT:
-    VERDICT.append(("warn", "Jacobian positive but very small; one more decade of λ would leave margin."))
+    VERDICT.append(("warn", "The minimum Jacobian is positive but close to zero; a λ one decade larger would provide a margin against folding."))
 if "near zero - the regularisation" in TXT:
-    VERDICT.append(("bad", "λ·BE near zero: the regularisation is not doing anything."))
+    VERDICT.append(("bad", "λ·BE is close to zero, which indicates that the regularisation has a negligible effect on the solution."))
 
 # ---- pictures --------------------------------------------------------------
 IMGS = []
@@ -641,12 +641,11 @@ try:
         if base is not None:
             if base.ndim == 4:
                 base = base.mean(3)
-            IMGS.append(("The brain mask the numbers were taken in",
-                         "Outline of the mask over the image it was made from. Everything "
-                         "reported below is measured inside it, so what it excludes matters "
-                         "as much as what it keeps: orbit, temporal muscle and neck are where "
-                         "the field is worst, and a mask that reaches them moves the minimum "
-                         "Jacobian out of the brain.",
+            IMGS.append(("Brain mask used for the measurements",
+                         "Outline of the mask over the image from which it was made. All measures in "
+                         "this report are computed inside this mask. Because the field is largest in the "
+                         "orbit, the temporal muscle and the neck, a mask that includes these regions "
+                         "places the minimum Jacobian outside the brain.",
                          _tiles([base], ["mask over its source"], vmin=0,
                                 vmax=np.percentile(base[base > 0], 99) if (base > 0).any() else None,
                                 m=msk3 > 0.5, over=msk3)))
@@ -658,16 +657,16 @@ try:
         rows, nms = [a0, b0_], ["polarity 1, in", "polarity 2, in"]
         if iout is not None and iout.ndim == 4:
             rows.append(iout.mean(3)); nms.append("corrected mean")
-        IMGS.append(("The input polarities, and the correction",
-                     "The two halves of --imain are distorted in opposite directions. "
-                     "If the correction is right they land on the same anatomy.",
+        IMGS.append(("Input images of opposite phase-encode polarity and the corrected mean",
+                     "The two halves of --imain are distorted in opposite directions along the phase-encode "
+                     "axis; after a correct estimate of the field, both are mapped onto the same anatomy.",
                      _tiles(rows, nms, vmin=0, vmax=hi, m=msk)))
         if iout is not None and iout.ndim == 4:
             ca, cp = iout[..., :h].mean(3), iout[..., h:].mean(3)
             db, da = np.abs(a0 - b0_), np.abs(ca - cp)
-            IMGS.append(("Do the polarities agree afterwards?",
-                         "Same scale before and after; mean over the bright voxels falls from "
-                         "%.3g to %.3g, a factor of %.1f." % (db[msk].mean(), da[msk].mean(),
+            IMGS.append(("Absolute difference between the two polarities before and after correction",
+                         "Both maps are shown on the same scale. The mean absolute difference over the "
+                         "bright voxels decreased from %.3g to %.3g, by a factor of %.1f." % (db[msk].mean(), da[msk].mean(),
                                                               db[msk].mean() / max(da[msk].mean(), 1e-12)),
                          _tiles([db, da], ["|1 − 2| before", "|1 − 2| after"], cmap="inferno",
                                 vmin=0, vmax=np.percentile(db[msk], 99), m=msk)))
@@ -697,17 +696,15 @@ try:
             S = float(dif[mm].std())
             lim2 = np.percentile(np.abs(dif[mm]), 99)
             IMGS.append(("Polarity asymmetry of the phase-encode derivative",
-                         "The criterion that selects λ, drawn as a map instead of reduced to the "
-                         "single number it usually is. Both polarities are corrected with the "
-                         "same field applied with opposite sign, so the anatomy — unchanged when "
-                         "the polarity is flipped — cancels in the difference of their "
-                         "derivatives along the phase encode, and what survives is the error of "
-                         "the field itself, to first order. A field that is right leaves noise "
-                         "here; one that is too smooth, or free enough to have taken up "
-                         "structure that is not field, leaves structure. Each image is divided "
-                         "by the pair's mean intensity first, so the scale is in image units per "
-                         "millimetre and comparable between runs. S, the standard deviation of "
-                         "what is shown, is %.4f inside the mask." % S,
+                         "The difference between the phase-encode derivatives of the two corrected polarities, "
+                         "shown as a map rather than as a single summary value. Both polarities are corrected "
+                         "with the same field applied with opposite sign, so that the anatomy, which does not "
+                         "change when the polarity is reversed, cancels in the difference, and the remainder "
+                         "reflects, to first order, the error of the estimated field. A correct field leaves "
+                         "noise; a field that is too smooth, or one that has absorbed structure that is not "
+                         "part of the field, leaves spatial structure. Each image is first divided by the mean "
+                         "intensity of the pair, so that the values are in image units per millimetre and "
+                         "comparable between runs. The standard deviation S of the map inside the mask is %.4f." % S,
                          _tiles([dif], ["∂/∂PE difference"], cmap="RdBu_r",
                                 vmin=-lim2, vmax=lim2, m=mm,
                                 cbar="asymmetry of ∂(image)/∂(phase encode), image units per mm")))
@@ -717,32 +714,33 @@ try:
     f = _load(ARG.get("fout", ""))
     if f is not None:
         lim = np.percentile(np.abs(f[np.isfinite(f)]), 99)
-        IMGS.append(("The field solved for", "Hz. Red and blue are opposite signs of the "
-                     "off-resonance the two polarities disagree about.",
+        IMGS.append(("Estimated off-resonance field", "Field in Hz; red and blue indicate opposite "
+                     "signs of the off-resonance frequency.",
                      _tiles([f], ["field (Hz)"], cmap="RdBu_r", vmin=-lim, vmax=lim,
                             cbar="off-resonance (Hz)",
                             m=(imain[..., 0] > np.percentile(imain[..., 0], 70)) if imain is not None else None)))
     jl = sorted(glob.glob(ARG.get("jacout", "") + "*.nii.gz")) if ARG.get("jacout") else []
     if jl:
         j = _load(jl[0])
-        IMGS.append(("The Jacobian", "Values at or below zero are folded voxels, where the "
-                     "order along the phase encode has reversed and no correction recovers the signal.",
+        IMGS.append(("Jacobian determinant of the warp", "Values at or below zero indicate folded voxels, in which "
+                     "the order along the phase-encode axis is reversed and the signal cannot be recovered by any correction.",
                      _tiles([j], ["Jacobian"], cmap="viridis", vmin=0, vmax=2.0,
                             cbar="Jacobian  (1 = undistorted, 0 = folded)",
                             m=(imain[..., 0] > np.percentile(imain[..., 0], 70)) if imain is not None else None)))
-    # 2026-10-06: the ripple |J - G(J)| of the same Jacobian, G a Gaussian of sigma 1 voxel, on a
+    # 2026-10-06: the fine-scale roughness |J - G(J)| of the same Jacobian, G a Gaussian of sigma 1 voxel, on a
     # fixed scale (0-0.1) so that runs can be compared; inside the brain mask when one is given
     if jl:
         from scipy.ndimage import gaussian_filter as _gf
         _rp = np.abs(j - _gf(j, 1.0))
         _mr = (msk3 > 0.5) if msk3 is not None else ((imain[..., 0] > np.percentile(imain[..., 0], 70)) if imain is not None else None)
-        IMGS.append(("The ripple", "|J − G(J)|, G a Gaussian of σ = 1 voxel: the one-voxel fine structure of the "
-                     "stretch. A susceptibility field changes smoothly away from air–tissue boundaries, and a warp "
-                     "fitted at too small a λ adds structure the field does not have, so the ripple rises as λ falls. "
-                     "Its level depends on the protocol (noise, voxel size), so compare it with runs of the same "
-                     "protocol. Fixed scale, 0–0.1.",
-                     _tiles([_rp], ["ripple"], cmap="inferno", vmin=0, vmax=0.1,
-                            cbar="ripple |J − G(J)|", m=_mr)))
+        IMGS.append(("Fine-scale roughness of the Jacobian", "|J − G(J)|, where G is a Gaussian with σ = 1 voxel, "
+                     "measures the structure of the stretch at the scale of one voxel. Because a susceptibility "
+                     "field varies smoothly away from air–tissue boundaries, a warp estimated at too small a λ "
+                     "contains structure that is not part of the field, and the roughness therefore increases as λ "
+                     "decreases. Its level also depends on the protocol (noise and voxel size), so that it should be "
+                     "compared only between runs of the same protocol. Fixed display range, 0–0.1.",
+                     _tiles([_rp], ["fine-scale roughness"], cmap="inferno", vmin=0, vmax=0.1,
+                            cbar="fine-scale roughness |J − G(J)|", m=_mr)))
     if TRACE:
         ssd = [float(x.split()[2]) for x in TRACE]
         fig, ax = plt.subplots(figsize=(5.4, 2.1))
@@ -752,10 +750,10 @@ try:
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
         ax.grid(alpha=.15, lw=.6); ax.set_axisbelow(True)
-        IMGS.append(("Convergence", "Sum of squared differences between the corrected "
-                     "polarities, once per iteration, across every level of the ladder.", _png(fig)))
+        IMGS.append(("Convergence of topup", "Sum of squared differences between the corrected "
+                     "polarities at each iteration, across all levels of the configuration.", _png(fig)))
 except Exception as e:                       # a report is not worth a failed run
-    IMGS.append(("Images not drawn", "%s: %s" % (type(e).__name__, e), None))
+    IMGS.append(("Images that could not be drawn", "%s: %s" % (type(e).__name__, e), None))
 
 # ---- write -----------------------------------------------------------------
 E = lambda s: html.escape(s or "")
@@ -777,19 +775,19 @@ img{max-width:100%;border:1px solid #ececec;border-radius:3px;margin:.2rem 0}
 details{margin:.5rem 0} summary{cursor:pointer;color:#5f6368;font-size:13px}
 </style>''',
      "<h1>%s — %s</h1>" % ("topup_scale.sh" if WRAPPED else "topup_qc.sh", E(os.path.basename(OUT))),
-     '<p class="sub">%s on %s. λ set from the acquisition alone: '
-     'λ = C·t<sub>RO</sub><sup>2</sup>·s<sub>PE</sub><sup>4</sup>. Nothing here was tuned to these data.</p>'
+     '<p class="sub">%s on %s. λ was derived from the acquisition parameters alone, '
+     'λ = C·t<sub>RO</sub><sup>2</sup>·s<sub>PE</sub><sup>4</sup>; it was not adjusted to these data.</p>'
      % (time.strftime("%Y-%m-%d %H:%M"), E(socket.gethostname()))]
 if not WRAPPED:
-    P[-1] = ('<p class="sub">%s on %s. A topup run read by topup_qc.sh; it was not run through '
-             'topup_scale.sh, so the configuration it was given is not known here.</p>'
+    P[-1] = ('<p class="sub">%s on %s. A topup run evaluated by topup_qc.sh. Because it was not run through '
+             'topup_scale.sh, the configuration passed to topup is not recorded here.</p>'
              % (time.strftime("%Y-%m-%d %H:%M"), E(socket.gethostname())))
 
 for cls, msg in VERDICT:
     P.append('<div class="v %s">%s</div>' % (cls, E(msg)))
 
 if any(v for _, v in FACTS):
-    P.append("<h2>What was derived</h2><table>")
+    P.append("<h2>Derived configuration</h2><table>")
     for k, v in FACTS:
         if v:
             P.append("<tr><th>%s</th><td class=n>%s</td></tr>" % (E(k), E(v)))
@@ -798,16 +796,16 @@ if any(v for _, v in FACTS):
 # The pictures are built in whatever order their inputs were loaded; they are
 # read in the order the run happened and the evidence accumulates -- what went
 # in, whether the two polarities came out agreeing, the field that did it, the
-# Jacobian and its ripple, then the mask everything below is measured in, the criterion as a
+# Jacobian and its fine-scale roughness, then the mask everything below is measured in, the criterion as a
 # map, and the convergence last.
-ORDER = ["The input polarities, and the correction",
-         "Do the polarities agree afterwards?",
-         "The field solved for",
-         "The Jacobian",
-         "The ripple",
-         "The brain mask the numbers were taken in",
+ORDER = ["Input images of opposite phase-encode polarity and the corrected mean",
+         "Absolute difference between the two polarities before and after correction",
+         "Estimated off-resonance field",
+         "Jacobian determinant of the warp",
+         "Fine-scale roughness of the Jacobian",
+         "Brain mask used for the measurements",
          "Polarity asymmetry of the phase-encode derivative",
-         "Convergence"]
+         "Convergence of topup"]
 IMGS.sort(key=lambda t: ORDER.index(t[0]) if t[0] in ORDER else len(ORDER))
 
 for title, note, src in IMGS:
@@ -816,37 +814,35 @@ for title, note, src in IMGS:
     if src:
         P.append('<img src="%s">' % src)
 
-for _t, _b in (("The configuration topup was given", CFG), ("The command topup was run with", CMD),
-               ("How it was derived", AUTO)):
+for _t, _b in (("Configuration passed to topup", CFG), ("topup command line", CMD),
+               ("Derivation of the configuration", AUTO)):
     if _b.strip():
         P.append("<h2>%s</h2><pre>%s</pre>" % (_t, E(_b)))
 if HEAD.strip():
-    P.append("<details><summary>the run's own header — every option as the wrapper read it</summary><pre>%s</pre></details>" % E(HEAD))
+    P.append("<details><summary>Header of the run (all options as read by topup_scale.sh)</summary><pre>%s</pre></details>" % E(HEAD))
 if TXT:
-    P.append("<details><summary>the full log (%d lines)%s</summary><pre>%s</pre></details>"
-             % (TXT.count("\n") + 1, ", including topup's iteration trace" if TRACE else "", E(TXT)))
+    P.append("<details><summary>Complete log (%d lines%s)</summary><pre>%s</pre></details>"
+             % (TXT.count("\n") + 1, ", including the iteration trace of topup" if TRACE else "", E(TXT)))
 
 # Last, because it happened last: the stretch is read off the finished run.
 if SFACTS:
-    P.append("<h2>How far this acquisition is from uncorrectable</h2>")
-    P.append('<p class="note">K is how unevenly this acquisition displaces tissue. A voxel is '
-             'displaced along the phase encode by <i>d</i> = <i>f</i> · t<sub>RO</sub> · '
-             's<sub>PE</sub> — the field in hertz turned into millimetres by the readout time and '
-             'the phase-encode voxel size. What damages an image is not <i>d</i> itself, since a '
-             'uniform shift only moves it, but how <i>d</i> varies from place to place: the local '
-             'stretch ∂<i>d</i>/∂<i>x</i> along the phase encode, dimensionless, millimetres of '
-             'displacement per millimetre of position, and equal to topup\'s Jacobian minus one. '
-             'K is the standard deviation of that stretch inside the brain mask. Where the local '
-             'stretch reaches 1 the Jacobian reaches zero: the order of voxels along the phase '
-             'encode reverses, signal from several places lands in one, and no correction '
-             'recovers it. Everything here is read off the run that has just finished by '
-             '<code>topup_qc.sh</code>; nothing is re-estimated.</p>')
+    P.append("<h2>Stretch of the acquisition and margin against folding</h2>")
+    P.append('<p class="note">The stretch K describes how unevenly the acquisition displaces tissue. '
+             'A voxel is displaced along the phase-encode axis by <i>d</i> = <i>f</i> · t<sub>RO</sub> · '
+             's<sub>PE</sub>, that is, the field in hertz converted to millimetres by the readout time and '
+             'the phase-encode voxel size. A uniform displacement only shifts the image; the distortion '
+             'arises from the spatial variation of <i>d</i>, the local stretch ∂<i>d</i>/∂<i>x</i> along the '
+             'phase-encode axis, which is dimensionless and equal to the Jacobian of topup minus one. K is '
+             'the standard deviation of this stretch inside the brain mask. Where the local stretch reaches 1, '
+             'the Jacobian reaches zero, the order of voxels along the phase-encode axis is reversed, signal '
+             'from several locations is combined in one voxel, and no correction can recover it. All values '
+             'are computed by <code>topup_qc.sh</code> from the completed run; nothing is re-estimated.</p>')
     P.append("<table>")
     for k, v in SFACTS:
         P.append("<tr><th>%s</th><td class=n>%s</td></tr>" % (E(k), E(v)))
     P.append("</table>")
-    P.append("<details open><summary>the whole of it, with the reference values each number is "
-             "read against</summary><pre>%s</pre></details>" % E(STXT))
+    P.append("<details open><summary>Complete measurement output with the reference values "
+             "for each measure</summary><pre>%s</pre></details>" % E(STXT))
 
 open(HTMLOUT, "w").write("\n".join(P))
 sys.stderr.write("  report: %s\n" % HTMLOUT)
