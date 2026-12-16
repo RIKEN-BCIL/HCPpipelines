@@ -84,12 +84,8 @@ else
 	${FSLDIR}/bin/fslmaths ${workingdir}/topup_Pos_Neg_b0_field.nii.gz -mul 6.283 ${workingdir}/TopupField
 	$CARET7DIR/wb_command -volume-gradient ${workingdir}/TopupField.nii.gz ${workingdir}/TopupField_grad.nii.gz -vectors ${workingdir}/TopupField_gradvectors.nii.gz
 
-	if [ $($FSLDIR/bin/imtest ${workingdir}/Pos_Neg_NoZero_b0.nii.gz) = 1 ] ; then # No T2w registration
-		echo " Running topup with no phase zero"
-		"${HCPPIPEDIR}"/global/scripts/topup_scale.sh "${TopupScaleConfig[@]}" --nthr=6 --imain=${workingdir}/Pos_Neg_NoZero_b0 --datain=${workingdir}/acqparams_NoZero.txt --out=${workingdir}/topup_Pos_Neg_NoZero_b0 -v --fout=${workingdir}/topup_Pos_Neg_NoZero_b0_field.nii.gz --iout=${workingdir}/topup_Pos_Neg_NoZero_b0
-		${FSLDIR}/bin/fslmaths ${workingdir}/topup_Pos_Neg_NoZero_b0_field.nii.gz -mul 6.283 ${workingdir}/TopupField_NoZero
-		$CARET7DIR/wb_command -volume-gradient ${workingdir}/TopupField_NoZero.nii.gz ${workingdir}/TopupField_NoZero_grad.nii.gz -vectors ${workingdir}/TopupField_NoZero_gradvectors.nii.gz
-	fi
+	# The T2w phase-zero volume is part of Pos_Neg_b0 (DiffPreprocPipeline_PreEddy.sh); the second topup without
+	# it (Pos_Neg_NoZero_b0), kept for comparison since 2023, is no longer run - TH Dec 2026
 
 	dimt=$(${FSLDIR}/bin/fslval ${workingdir}/Pos_b0 dim4)
 	dimt=$((${dimt} + 1))
@@ -98,9 +94,6 @@ else
 	${FSLDIR}/bin/fslroi ${workingdir}/Pos_b0 ${workingdir}/Pos_b01 0 1
 	${FSLDIR}/bin/fslroi ${workingdir}/Neg_b0 ${workingdir}/Neg_b01 0 1
 	${FSLDIR}/bin/applytopup --imain=${workingdir}/Pos_b01,${workingdir}/Neg_b01 --topup=${workingdir}/topup_Pos_Neg_b0 --datain=${workingdir}/acqparams.txt --inindex=1,${dimt} --out=${workingdir}/hifib0
-	if [ $($FSLDIR/bin/imtest ${workingdir}/Pos_Neg_NoZero_b0.nii.gz) = 1 ] ; then # No T2w registration
-		${FSLDIR}/bin/applytopup --imain=${workingdir}/Pos_b01,${workingdir}/Neg_b01 --topup=${workingdir}/topup_Pos_Neg_NoZero_b0 --datain=${workingdir}/acqparams_NoZero.txt --inindex=1,${dimt} --out=${workingdir}/hifib0_NoZero
-	fi
 
 	if [ ! -f ${workingdir}/hifib0.nii.gz ]; then
 		echo "run_topup.sh -- ERROR -- ${FSLDIR}/bin/applytopup failed to generate ${workingdir}/hifib0.nii.gz"
