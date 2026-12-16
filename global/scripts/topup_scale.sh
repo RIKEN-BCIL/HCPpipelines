@@ -372,6 +372,12 @@ echo "  --- end command line ---"
 echo ""
 TRACE="${WORKDIR}/topup_trace.log"
 "${CMD[@]}" | tee "$TRACE"
+TOPUP_RC=${PIPESTATUS[0]}
+if (( TOPUP_RC != 0 )); then
+    echo ""
+    echo "ERROR: topup exited with status ${TOPUP_RC} (see the messages above); no output was checked"
+    exit "$TOPUP_RC"
+fi
 
 # topup writes jacout/dfout without orientation; copy it from --imain
 shopt -s nullglob
