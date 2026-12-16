@@ -499,7 +499,7 @@ ${FSLDIR}/bin/fslmaths ${InputTopup} -abs -add 1 -mas ${WD}/Mask -dilM -dilM -di
 # RUN TOPUP
 # Needs FSL (version 5.0.6 or later)
 # Note: All the jacobian stuff from here onward is related to the TOPUP warp field
-# topup through topup_scale.sh: with --topupconfig=rule (the default) the configuration is derived
+# topup through topup_scale.sh: when TopupConfig is 'rule' (the default) the configuration is derived
 # from the acquisition (acqp readout time, header voxel size); a config file is used unchanged.
 # Either way topup_scale.sh logs the configuration and checks the result for folding
 # (${WD}/Coefficents.topup_scale_log).
