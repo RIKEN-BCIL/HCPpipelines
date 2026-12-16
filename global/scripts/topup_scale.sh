@@ -12,8 +12,32 @@
 #
 # Author:   Takuya Hayashi, RIKEN Brain Connectomics Imaging Laboratory, Kobe
 # Citation: Hayashi et al. (in preparation). "Readout time and voxel size, not
-#           brain scale, determine EPI distortion correction"
-# License:  [license to be chosen]
+#           brain size, determine the regularisation of EPI distortion correction"
+# License:  BSD 3-Clause (also in LICENSE)
+#
+# Copyright (c) 2026, Takuya Hayashi, RIKEN BDR Laboratory for Brain Connectomics Imaging. All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+# * Redistributions of source code must retain the above copyright notice, this
+#   list of conditions and the following disclaimer.
+# * Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+# * Neither the name of this project nor the names of its
+#   contributors may be used to endorse or promote products derived from
+#   this software without specific prior written permission.
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+# OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+#
 # Requires: FSL (topup, fslval, fslmaths, fslstats, fslcpgeom), python3
 # =============================================================================
 set -eu
@@ -35,8 +59,8 @@ Options:
                       Sets only the number of levels [default: 1]
   --levels=<n>        Override the number of levels
   --config=<file>     Use this topup config instead of deriving one
-  --baseconfig=<file> Ladder shape to derive from [default: topup_scale.cnf
-                      beside this script]
+  --baseconfig=<file> Ladder shape to derive from instead of the built-in one
+                      (the constant C was calibrated with the built-in shape)
   --b0=<T>            Field strength as the scanner reports it (2.89 for a
                       Siemens "3 T", 6.98 for a Siemens "7 T"), used only for
                       the predicted stretch K [default: 2.89]
@@ -56,7 +80,7 @@ EOF
 
 SCALE=""; NLEV=""; IMAIN=""; OUT=""; DATAIN=""; LOGOUT=""; B0=2.89; DRYRUN=0
 FOUT=""; IOUT=""; JOUT=""; DFOUT=""; RBMOUT=""; CONFIG="auto"
-BASECONFIG="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/topup_scale.cnf"
+BASECONFIG=""
 TOPUP_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -145,10 +169,39 @@ JOUT_RUN="${JOUT:-${WORKDIR}/jout}"
 # -----------------------------------------------------------------------------
 if [[ "$CONFIG" == "auto" ]]; then
     CONFIG="${WORKDIR}/config_auto.cnf"
-    [[ -f "$BASECONFIG" ]] || { echo "ERROR: base config not found: ${BASECONFIG}"; exit 1; }
-    python3 - "$IMAIN_FILE" "$SCALE" "$V_HUMAN_REF" "${NLEV:-0}" "$CONFIG" "$BASECONFIG" "$DATAIN" "$B0" << 'PYEOF' || exit 1
+    if [[ -z "$BASECONFIG" ]]; then
+        # The built-in base (shape) configuration: the HCP diffusion ladder at 1.25 mm, warpres = 1.25*[16,8,4,2,1],
+        # fwhm = warpres/2 with 0 at the finest level. The per-level keys give the SHAPE of the ladder (re-dimensioned to
+        # the voxel size and truncated to the last n levels); the other keys are copied verbatim; --lambda is ignored and
+        # recomputed as C * t_RO^2 * s_PE^4. C was calibrated with exactly this shape, so it is part of the method and is
+        # kept inside the script (until 2026-12-15 it was a separate file, topup_scale.cnf, beside this script).
+        BASECONFIG="${WORKDIR}/topup_scale_base.cnf"
+        cat > "$BASECONFIG" << 'CNFEOF'
+--warpres=20,10,5,2.5,1.25
+--subsamp=1,1,1,1,1
+--fwhm=10,5,2.5,1.25,0
+--miter=20,20,30,30,20
+--lambda=1e-12,1e-11,1e-10,1e-9,1e-8
+--ssqlambda=1
+--estmov=1,1,1,1,1
+--minmet=0,0,0,0,0
+--regmod=bending_energy
+--splineorder=3
+--numprec=double
+--interp=spline
+--scale=1
+--regrid=1
+CNFEOF
+        BASE_LABEL="built-in base configuration"
+    else
+        [[ -f "$BASECONFIG" ]] || { echo "ERROR: base config not found: ${BASECONFIG}"; exit 1; }
+        echo "  WARNING   : --baseconfig=${BASECONFIG}: the constant C was calibrated with the built-in ladder shape,"
+        echo "              not with this one"
+        BASE_LABEL="$BASECONFIG"
+    fi
+    python3 - "$IMAIN_FILE" "$SCALE" "$V_HUMAN_REF" "${NLEV:-0}" "$CONFIG" "$BASECONFIG" "$DATAIN" "$B0" "$BASE_LABEL" << 'PYEOF' || exit 1
 import sys, subprocess
-img, S, v_human, nlev_req, out, base, datain, b0 = sys.argv[1:9]
+img, S, v_human, nlev_req, out, base, datain, b0, base_label = sys.argv[1:10]
 S, v_human, nlev_req, b0 = float(S), float(v_human), int(nlev_req), float(b0)
 
 def fslval(k):
@@ -234,7 +287,7 @@ j = lambda v, f="%g": ",".join(f % x for x in v)
 derived = {"warpres": j(warpres), "fwhm": j(fwhm),
            "subsamp": j(subsamp, "%d"), "lambda": j(lam, "%.4g")}
 with open(out, "w") as fh:
-    fh.write("# auto-generated by topup_scale.sh from %s\n" % base)
+    fh.write("# auto-generated by topup_scale.sh from the %s\n" % base_label if base_label.startswith("built-in") else "# auto-generated by topup_scale.sh from %s\n" % base_label)
     fh.write("# native voxel s=%.4g mm, s_PE=%.4g mm, brain scale S=%.4g, %d of %d levels\n"
              % (s_vox, s_pe, S, nlev, nlev_base))
     fh.write("# base s=%.4g mm; lambda = %.3g * t_RO^2 * s_PE^4 "
@@ -253,7 +306,7 @@ with open(out, "w") as fh:
     for k in derived:
         if k not in base_order:
             fh.write("--%s=%s\n" % (k, derived[k]))
-sys.stderr.write("  auto-config: base=%s (s_base=%.4g mm, %d levels)\n" % (base, s_base, nlev_base))
+sys.stderr.write("  auto-config: base=%s (s_base=%.4g mm, %d levels)\n" % (base_label, s_base, nlev_base))
 sys.stderr.write("  auto-config: s=%.4g mm  s_PE=%.4g mm  S=%.4g  L=%.4g mm  levels=%d  subsamp=%s\n"
                  % (s_vox, s_pe, S, L, nlev, j(subsamp, "%d")))
 sys.stderr.write("  auto-config: t_RO=%.5g s (acqp col 4, %d rows)\n" % (t_ro, len(rot_rows)))
