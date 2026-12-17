@@ -757,7 +757,7 @@ except Exception as e:                       # a report is not worth a failed ru
 
 # ---- write -----------------------------------------------------------------
 E = lambda s: html.escape(s or "")
-P = ['<!doctype html><meta charset="utf-8"><title>topup — %s</title>' % E(os.path.basename(OUT)),
+P = ['<!doctype html><meta charset="utf-8"><title>topup_scale report — %s</title>' % E(os.path.basename(OUT)),
      '''<style>
 body{font:14px/1.62 Roboto,"Helvetica Neue",Arial,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1.2rem;color:#202124}
 h1{font-size:1.45rem;font-weight:500;margin:0 0 .15rem}
@@ -774,7 +774,7 @@ img{max-width:100%;border:1px solid #ececec;border-radius:3px;margin:.2rem 0}
 .v.ok{background:#eef7ee;color:#1e7e34} .v.warn{background:#fdf6e3;color:#a07a00} .v.bad{background:#fdeeee;color:#b3261e}
 details{margin:.5rem 0} summary{cursor:pointer;color:#5f6368;font-size:13px}
 </style>''',
-     "<h1>%s — %s</h1>" % ("topup_scale.sh" if WRAPPED else "topup_qc.sh", E(os.path.basename(OUT))),
+     "<h1>topup_scale report — %s</h1>" % E(os.path.basename(OUT)),
      '<p class="sub">%s on %s. λ was derived from the acquisition parameters alone, '
      'λ = C·t<sub>RO</sub><sup>2</sup>·s<sub>PE</sub><sup>4</sup>; it was not adjusted to these data.</p>'
      % (time.strftime("%Y-%m-%d %H:%M"), E(socket.gethostname()))]
