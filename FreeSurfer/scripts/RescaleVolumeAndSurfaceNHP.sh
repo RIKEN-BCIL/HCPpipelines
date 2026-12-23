@@ -140,7 +140,13 @@ log_Msg "Rescaling volumes"
 # differs from the rawavg.* destination under FS7), so they are NOT listed in volsf here. - TH
 if ((freesurfer_primary_version >= 6)) && [[ $(echo "$ScaleFactor < 6" | bc) == 1 ]] ; then  # brain is larger than the rat
 	volsf="brain.finalsurfs.mgz "
-	volsu="aseg.presurf.mgz aseg.auto.mgz filled.mgz wm.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
+	# norm.mgz is not used by the cross-sectional PostFreeSurfer, but the longitudinal
+	# PostFreeSurferPipelineLongPrep.sh reads the timepoint's native norm.mgz to build the
+	# cross->norm resample transform, so it has to exist in the native subject too. On human
+	# data the FreeSurfer and native spaces coincide and it is simply there; for NHP, where
+	# FreeSurfer runs in the scaled space, it would otherwise be missing. UCHAR, like the rest
+	# of this list. - TH 2026
+	volsu="norm.mgz aseg.presurf.mgz aseg.auto.mgz filled.mgz wm.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
 	if [ "$T2wImage" != NONE ] ; then
 		# Build the native-space ${T2}raw.lta (recorded transform; not used downstream for QC).
 		# FS6 provided ${T2}raw.rawavg.lta; FS7 provides ${T2}raw.lta (T2raw->scaled orig).
@@ -160,7 +166,7 @@ if ((freesurfer_primary_version >= 6)) && [[ $(echo "$ScaleFactor < 6" | bc) == 
 	fi
 else
 	volsf="brain.finalsurfs.mgz "
-	volsu="wm.asegedit.mgz filled.mgz wm.mgz aseg.presurf.mgz aseg.auto.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
+	volsu="norm.mgz wm.asegedit.mgz filled.mgz wm.mgz aseg.presurf.mgz aseg.auto.mgz aparc+aseg.mgz aparc.a2009s+aseg.mgz ribbon.edit.mgz"
 fi
 
 for vol in $volsf ; do
