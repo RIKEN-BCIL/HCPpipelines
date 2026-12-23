@@ -160,7 +160,7 @@ opts_AddOptional '--runmode' 'RunMode' 'Default|FSinit|FSbrainseg|FSsurfinit|FSh
 
 opts_AddMandatory '--scale-factor' 'ScaleFactor' 'number' "Brain scale factor for NHP processing (recommended value is BrainScaleFactor in SetUpSPECIES.sh).  Controls volume rescaling for FreeSurfer and some derived parameters in SetUpFSNHP.sh."
 
-opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "Enable high-myelin white-surface correction (FS7 '-hires native' only).  Value is the HighMyelinFactor passed to recon-all.v7.hiresNHP (-high-myelin), between 0 (border closer to white) and 1 (closer to cortical gm); HCP human default is 0.3.  In heavily myelinated cortex the low GM/WM contrast lets the white surface overshoot outward; this lowers the border value inside the species ?h.high-myelin.label (--alt-border-low) to pull it back.  The label directory is taken from HighMyelinLabelDir in SetUpFSNHP.sh (species label on the fsaverage ico7 frame, mapped to the subject via ?h.sphere.reg).  'NONE' (default) disables it; 'AUTO' uses the recommended species factor HighMyelinFactor of SetUpFSNHP.sh (0.3; Chimp 0.10; none for Rat).  Has no effect under FS6 (no high-myelin support)." "NONE"
+opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "Enable high-myelin white-surface correction (FS7 '-hires native' only).  Value is the HighMyelinFactor passed to recon-all.v7.NHP (-high-myelin), between 0 (border closer to white) and 1 (closer to cortical gm); HCP human default is 0.3.  In heavily myelinated cortex the low GM/WM contrast lets the white surface overshoot outward; this lowers the border value inside the species ?h.high-myelin.label (--alt-border-low) to pull it back.  The label directory is taken from HighMyelinLabelDir in SetUpFSNHP.sh (species label on the fsaverage ico7 frame, mapped to the subject via ?h.sphere.reg).  'NONE' (default) disables it; 'AUTO' uses the recommended species factor HighMyelinFactor of SetUpFSNHP.sh (0.3; Chimp 0.10; none for Rat).  Has no effect under FS6 (no high-myelin support)." "NONE"
 
 opts_ParseArguments "$@"
 
@@ -330,7 +330,7 @@ if [[ ${freesurfer_primary_version} -eq 6 ]]; then
     RECONALL_NHP=recon-all.v6.hiresNHP
     HIRES_NATIVE=0
 else
-    RECONALL_NHP=recon-all.v7.hiresNHP   # FS7+ experimental NHP port
+    RECONALL_NHP=recon-all.v7.NHP   # FS7+ experimental NHP port
     HIRES_NATIVE=1
 fi
 log_Msg "NHP recon-all binary: ${RECONALL_NHP} (FreeSurfer ${freesurfer_version}); HIRES_NATIVE=${HIRES_NATIVE}"
@@ -582,7 +582,7 @@ fi
 # the native hires pial is created with -pial/-T2pial in the fifth stage below. For FS6 keep
 # the legacy -conf2hires step. - TH
 # A subject made with FS6 -conf2hires (scripts/DoConf2Hires; FS volumes conformed at 1mm in the scaled space, surfaces
-# placed on the hires input) keeps that route with FS7: recon-all.v7.hiresNHP -conf2hires runs conf2hiresNHPfs7
+# placed on the hires input) keeps that route with FS7: recon-all.v7.NHP -conf2hires runs conf2hiresNHPfs7
 # (mris_place_surface, --high-myelin), so that e.g. a human FS6 subject is not re-placed on its 1mm volumes. - TH 2026
 UseC2H=0
 if ((HIRES_NATIVE)) && ((existing_subject)) && ((HadConf2Hires)) ; then

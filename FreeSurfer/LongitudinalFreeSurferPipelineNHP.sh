@@ -10,7 +10,7 @@
 # FreeSurfer processing is done in the scaled space (<Session>/T1w/<Session>_scaled): the NHP replacements of the
 # recon-all steps (IntensityCorNHP, PreFS-mask skull strip, FNIRT-based GCA registration, SubcortSegmentNHP, species
 # avgcurv, gray/white statistics settings, -hires surfaces, optional high-myelin) are applied to the base and to
-# the timepoints; the remaining steps are recon-all.v7.hiresNHP -base/-long.
+# the timepoints; the remaining steps are recon-all.v7.NHP -base/-long.
 #
 # Folders follow the HCP longitudinal convention (LongitudinalFreeSurferPipeline.sh):
 #   base:      <StudyFolder>/<Subject>.long.<Template>/T1w/<Template>
@@ -110,7 +110,7 @@ for cmd in mri_normalize mri_segment mri_fill mris_inflate1 mris_inflate2 mris_s
 done
 [[ -n "${FS7_BBRArgs:-}" && -z "${bbregister_args:-}" ]] && echo "bbregister ${FS7_BBRArgs}" >> "$XOPTS"
 touch "$XOPTS"
-RA=(recon-all.v7.hiresNHP -sd "$LongDIR" -hires -expert "$XOPTS" -xopts-overwrite)
+RA=(recon-all.v7.NHP -sd "$LongDIR" -hires -expert "$XOPTS" -xopts-overwrite)
 [[ -n "${FS7_MaxThickness:-}" ]] && RA+=(-max-thickness "$FS7_MaxThickness")
 if [[ -n "${GCSdir:-}" && -n "${GCS:-}" ]]; then RA_GCS=(-gcs-dir "$GCSdir" -gcs "$GCS"); else RA_GCS=(); fi
 

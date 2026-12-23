@@ -73,7 +73,7 @@ elif [[ "$SPECIES" == *Chimp* ]] ; then
   AvgCurvTif="average.curvature.filled.buckner40.tif"
   # high-myelin white-surface correction: species ?h.high-myelin.label on fsaverage ico7 frame
   # (built from ChimpYerkes29 group SmoothedMyelinMap_BC, manually refined). Consumed by
-  # recon-all.v7.hiresNHP -high-myelin via -high-myelin-label-dir; mapped to subject native
+  # recon-all.v7.NHP -high-myelin via -high-myelin-label-dir; mapped to subject native
   # through ?h.sphere.reg. Kept in the repo's global/templates tree (HCPPIPEDIR-relative).
   HighMyelinLabelDir="${HCPPIPEDIR}/global/templates/NHP_NNP/ChimpYerkes29/fsaverage"
 
@@ -272,7 +272,7 @@ else
 
 fi
 
-## high-myelin labels (?h.high-myelin.label on the fsaverage ico7 frame) for recon-all.v7.hiresNHP -high-myelin,
+## high-myelin labels (?h.high-myelin.label on the fsaverage ico7 frame) for recon-all.v7.NHP -high-myelin,
 ## built from the species group myelin maps (README in each fsaverage folder; 2026-10-11). Chimp is set above;
 ## Rat not yet (the rat myelin map needs refinement first)
 case "${BrainTemplate:-}" in
@@ -293,7 +293,7 @@ fi
 ## FS7/FS8 surface placement settings - TH 2026
 ## The FS6 surface parameters above are options of mris_make_surfaces (FS6 recon-all, conf2hiresNHP). FS7+ places
 ## the surfaces with mris_autodet_gwstats (gray/white intensity statistics, surf/autodet.gw.stats.?h.dat) and
-## mris_place_surface, both in the -hires stream (recon-all.v7.hiresNHP) and in conf2hiresNHPfs7 (subjects made
+## mris_place_surface, both in the -hires stream (recon-all.v7.NHP) and in conf2hiresNHPfs7 (subjects made
 ## with FS6 -conf2hires). Only the parameters with a faithful FS7 equivalent are mapped here; FreeSurferPipelineNHP.sh
 ## and conf2hiresNHPfs7 read these FS7_* variables, so the species settings stay in this file.
 ##  - VariableSigma: FS6 min_gray_at_csf_border = gray_mean - VariableSigma*gray_std and
@@ -320,7 +320,7 @@ FS7_BBRArgs="${WMProjAbs:+--wm-proj-abs ${WMProjAbs}}"
 FS7_CopyBiasFromConf="${CopyBiasFromConf:-}"
 ##  - MaxThickness: FS6 mris_make_surfaces -max; in FS7 the max thickness of 'mris_place_surface --thickness' (recon-all
 ##      used a fixed 5mm in the scaled space, i.e. 5/ScaleFactor mm native, which truncated NHP thickness);
-##      passed with recon-all.v7.hiresNHP -max-thickness (not for Human: HCP FS7 default 5mm)
+##      passed with recon-all.v7.NHP -max-thickness (not for Human: HCP FS7 default 5mm)
 if [[ "$SPECIES" != *Human* ]] ; then FS7_MaxThickness="${MaxThickness:-}" ; else FS7_MaxThickness="" ; fi
 export FS_V8_XOPTS=0      # FS8: keep the v8 expert options (SynthStrip/SynthSeg/SynthMorph, -fix-*) off for NHP
 
@@ -331,7 +331,7 @@ export FS_V8_XOPTS=0      # FS8: keep the v8 expert options (SynthStrip/SynthSeg
 ##  - NSigmaAbove, NSigmaBelow (T2/FLAIR pial): FS7 uses absolute --mm_{min,max}_{inside,outside} intensities;
 ##      candidate: per-subject limits from the gray matter T2/FLAIR statistics (as FS6 did)
 ##  - mris_make_surfaces -erase_cerebellum (conf2hiresNHP): candidates --cover-seg, --rip-* with aseg
-##  - T1wDivFLAIR in the -hires stream (recon-all.v7.hiresNHP); conf2hiresNHPfs7 supports it
+##  - T1wDivFLAIR in the -hires stream (recon-all.v7.NHP); conf2hiresNHPfs7 supports it
 ##  - SmoothNiter/SmoothNiterPial in the -hires stream (--nsmooth or mris_smooth after placement)
 ##  - CopyBiasFromConf: behaviour of the FS7 conf2hires option vs FS6
 ##  - new FS7/FS8 mris_place_surface options untested for NHP: --white_border_low_factor, --first-peak-d1/-d2,
