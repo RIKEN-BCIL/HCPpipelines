@@ -935,6 +935,23 @@ if [ "$RunMode" -lt 4 ]; then
 			FILL="-fill"
 	fi
 
+	# The white surface is about to be re-placed, which invalidates any pial left from an earlier run.
+	# After a hand edit (wm.edit.mgz and friends) the new white can have a different vertex count, and
+	# recon-all's trailing thickness step is guarded only by "white and pial both exist" (recon-all
+	# ~4567, which carries its own TODO that the pial is not checked for being up to date). A stale
+	# pial therefore aborts this stage with
+	#   mrisReadTriangleFile opened ../surf/lh.pial okay but surface doesn't match ../surf/lh.white
+	# On a fresh subject there is no pial yet and the step is skipped, which is why only re-runs break.
+	# Drop the pial and everything derived from it; the fifth stage re-creates them from the new white
+	# (recon-all places the pial before curv/area/thickness and before cortribbon, so nothing is lost). - TH
+	surfdir=${SubjectDIR}/${SubjectID}/surf
+	for hemi in lh rh ; do
+		rm -f "$surfdir"/$hemi.pial "$surfdir"/$hemi.pial.* \
+		      "$surfdir"/$hemi.woT2.pial "$surfdir"/$hemi.woT2.pial.* \
+		      "$surfdir"/$hemi.curv.pial "$surfdir"/$hemi.area.pial \
+		      "$surfdir"/$hemi.thickness
+	done
+
 	log_Msg "...fourth recon-all steps with edited filled.mgz"
 	# FS7 splits FS6's single '-white' (mris_make_surfaces) into separate directives:
 	# -autodetgwstats (gray/white intensity stats) -> -white-preaparc (creates ?h.white.preaparc)

@@ -50,6 +50,7 @@ set T1normSigma = 8;
 set SmoothNiter = ();
 set SmoothNiterPial = ();
 set WMProjAbs = ();
+set MaxThickness = 5;   # mris_place_surface --thickness cap, if ?h.thickness has to be rebuilt
 set NoRandomness = 1
 set RngSeed = 1234
 
@@ -545,6 +546,30 @@ if($#MMode) then
     set DontCopy = `diff $MMreg $MMregAuto | grep -v \# | grep -v filename | wc -l`
     if($DontCopy) set OKtoCopy = 0;
   endif
+  # bbregister's default --gm-proj-frac samples the moving volume at a fraction of ?h.thickness,
+  # so the thickness must belong to the same mesh as $srcsurf. A subject that is being re-surfaced
+  # (recon-all.v7.hiresNHP -conf2hires after the white was replaced, e.g. FShires) can still carry
+  # the thickness of the previous mesh, which makes bbregister fail with a vertex-count error far
+  # from its cause. The white and the T1 pial on the current mesh were just placed above, so the
+  # thickness can be rebuilt from them; it is overwritten again by the -thickness stage later.
+  foreach hemi (lh rh)
+    set nsurf = `mris_info ../surf/$hemi.$srcsurf |& grep "num vertices" | awk '{print $NF}'`
+    set nthk = 0
+    if(-e ../surf/$hemi.thickness) set nthk = `mri_info --ncols ../surf/$hemi.thickness |& tail -n 1`
+    if("$nthk" != "$nsurf") then
+      if(! -e ../surf/$hemi.pial.T1 || ! -e ../surf/$hemi.white) then
+        echo "ERROR: ../surf/$hemi.thickness has $nthk vertices, $hemi.$srcsurf has $nsurf, and there is no $hemi.white + $hemi.pial.T1 to rebuild it from" |& tee -a $LF
+        goto error_exit;
+      endif
+      echo "...rebuilding ../surf/$hemi.thickness for bbregister ($nthk -> $nsurf vertices)" |& tee -a $LF
+      if(-e ../surf/$hemi.thickness) mv ../surf/$hemi.thickness ../surf/$hemi.thickness.premesh
+      set cmd = (mris_place_surface --thickness ../surf/$hemi.white ../surf/$hemi.pial.T1 20 $MaxThickness ../surf/$hemi.thickness)
+      echo $cmd |& tee -a $LF
+      $cmd |& tee -a $LF
+      if($status) goto error_exit;
+    endif
+  end
+
   set cmd = (bbregister --s $subject --mov $MM --lta $MMregAuto --init-coreg \
     --$MMBBRcon --surf $srcsurf --threads $threads)
   if($#WMProjAbs) then    # NHP: no gm projection (as conf2hiresNHP), species wm projection - TH
@@ -863,6 +888,10 @@ while( $#argv != 0 )
     case "--wm-proj-abs":
       if ( $#argv < 1) goto arg1err;
       set WMProjAbs = $argv[1];shift
+      breaksw;
+    case "--max-thickness":
+      if ( $#argv < 1) goto arg1err;
+      set MaxThickness = $argv[1];shift
       breaksw;
     case "--seed":
       if ( $#argv < 1) goto arg1err;

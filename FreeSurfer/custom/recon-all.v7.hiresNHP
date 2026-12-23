@@ -4214,6 +4214,7 @@ if($DoConf2Hires && ! $LongSamseg) then
   endif
   if($UseCubic == 1) set cmd = ($cmd --cubic)
   if($UseCubic == 0) set cmd = ($cmd --trilin)
+  set cmd = ($cmd --max-thickness $MaxThickness)   # NHP: same cap if conf2hires has to rebuild ?h.thickness - TH
   if($ForceUpdate)   set cmd = ($cmd --force-update)
   set xopts = `fsr-getxopts conf2hiresNHPfs7 $XOptsFile $GlobXOptsFile`;
   set cmd = ($cmd $xopts)
