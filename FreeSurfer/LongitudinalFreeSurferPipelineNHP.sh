@@ -69,6 +69,7 @@ if [[ ${freesurfer_primary_version} -lt 7 ]]; then
 fi
 export FS_V8_XOPTS=0
 PipelineScripts=${HCPPIPEDIR_FS}
+ScaleSuffixLong=_scaled   # suffix RescaleVolumeAndSurfaceNHP.sh leaves the scaled subject under
 
 set +u   # SetUpFSNHP.sh is not written for set -u
 source "$HCPPIPEDIR"/FreeSurfer/custom/SetUpFSNHP.sh "$Species" 0 0 "$ScaleFactor" > /dev/null
@@ -321,9 +322,38 @@ native_one() {   # <FS subject id in LongDIR> <native T1w folder> <T2 in the sca
             --tval "$d"/surf/"$hemi"."$surf".deformed --surfreg "$surf" --hemi "$hemi"
     done; done
 }
+# The timepoint->template transforms that recon-all -base produced
+# (<Template>/mri/transforms/<Session>_to_<Template>.lta) are in the scaled space, but
+# PostFreeSurferPipelineLongPrep.sh concatenates them onto PreFreeSurfer's NATIVE acpc.mat
+# and T1w_dc warp. Wrap each one in the scaling so the native subject carries a native
+# transform, exactly as RescaleVolumeAndSurfaceNHP.sh does for ${T2}raw.lta:
+#   native_cross --real2fs--> scaled_cross --base--> scaled_template --fs2real--> native_template
+# mri_concatenate_lta A B out composes "A then B". Without this the longitudinal warp
+# carries a translation error of the order of the scale factor, and nothing errors out.
+# The scaled transforms are kept in <Template>_scaled for reference. - TH 2026
+native_ltas() {
+    local xf="$LongDIR/$TemplateID/mri/transforms"
+    local sxf="$LongDIR/${TemplateID}${ScaleSuffixLong}/mri/transforms"
+    if [[ ! -e "$xf/real2fs.lta" || ! -e "$xf/fs2real.lta" ]]; then
+        log_Warn "no real2fs.lta/fs2real.lta in $xf; leaving the *_to_${TemplateID}.lta in the scaled space"
+        return 0
+    fi
+    local s src tmp
+    for s in "${Sessions[@]}"; do
+        src="$sxf/${s}_to_${TemplateID}.lta"
+        [ -e "$src" ] || { log_Warn "missing $src; skipping"; continue; }
+        tmp="$xf/${s}_to_${TemplateID}.scaledchain.lta"
+        run mri_concatenate_lta "$xf/real2fs.lta" "$src" "$tmp"
+        run mri_concatenate_lta "$tmp" "$xf/fs2real.lta" "$xf/${s}_to_${TemplateID}.lta"
+        rm -f "$tmp"
+        log_Msg "native transform: $xf/${s}_to_${TemplateID}.lta"
+    done
+}
+
 if (( end_stage >= 2 )); then
     log_Msg "Native space: template $TemplateID"
     native_one "$TemplateID" "$LongDIR" mri/T2.mgz
+    native_ltas
     for s in "${Sessions[@]}"; do
         L="$s.long.$TemplateID"
         log_Msg "Native space: timepoint $L"
