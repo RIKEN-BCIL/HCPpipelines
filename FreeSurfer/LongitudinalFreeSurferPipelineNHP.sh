@@ -5,12 +5,16 @@
 #
 # # LongitudinalFreeSurferPipelineNHP.sh
 #
-# Longitudinal FreeSurfer (FS7+) for NHP: within-subject template (base) and longitudinal timepoints (long) from
-# timepoints processed cross-sectionally by FreeSurferPipelineNHP.sh with FS7. Like FreeSurferPipelineNHP.sh, all
+# Longitudinal FreeSurfer (FS6 and FS7+) for NHP: within-subject template (base) and longitudinal timepoints (long)
+# from timepoints processed cross-sectionally by FreeSurferPipelineNHP.sh with the same FreeSurfer major version.
+# The FS6/FS7 split is the same as in FreeSurferPipelineNHP.sh: FS6 runs the legacy stream (recon-all.v6.hiresNHP,
+# a single -white by mris_make_surfaces, -conf2hires on the timepoints), FS7+ the -hires one (recon-all.v7.NHP,
+# mris_autodet_gwstats/-autodetgwstats, -white-preaparc, mris_place_surface, optional -high-myelin). Like
+# FreeSurferPipelineNHP.sh, all
 # FreeSurfer processing is done in the scaled space (<Session>/T1w/<Session>_scaled): the NHP replacements of the
 # recon-all steps (IntensityCorNHP, PreFS-mask skull strip, FNIRT-based GCA registration, SubcortSegmentNHP, species
 # avgcurv, gray/white statistics settings, -hires surfaces, optional high-myelin) are applied to the base and to
-# the timepoints; the remaining steps are recon-all.v7.NHP -base/-long.
+# the timepoints; the remaining steps are recon-all -base/-long of the version's NHP recon-all.
 #
 # Folders follow the HCP longitudinal convention (LongitudinalFreeSurferPipeline.sh):
 #   base:      <StudyFolder>/<Subject>.long.<Template>/T1w/<Template>
@@ -41,7 +45,7 @@ source "${HCPPIPEDIR}/global/scripts/debug.shlib" "$@"         # Debugging funct
 source "$HCPPIPEDIR/global/scripts/newopts.shlib" "$@"
 source "${HCPPIPEDIR}/global/scripts/fs_version.shlib"      # Provides validate_freesurfer_version
 
-opts_SetScriptDescription "Longitudinal FreeSurfer (FS7+) for NHP: base and timepoints in the scaled space"
+opts_SetScriptDescription "Longitudinal FreeSurfer (FS6/FS7+) for NHP: base and timepoints in the scaled space"
 
 opts_AddMandatory '--path' 'StudyFolder' 'path' "study folder containing the cross-sectional sessions"
 opts_AddMandatory '--subject' 'SubjectID' 'subject' "subject ID (the base folder is <path>/<subject>.long.<template>)"
@@ -49,9 +53,9 @@ opts_AddMandatory '--sessions' 'Sessions' 'sessions' "@ separated list of the cr
 opts_AddMandatory '--longitudinal-template' 'TemplateID' 'template-id' "longitudinal template (base) ID"
 opts_AddMandatory '--species' 'Species' 'species' "species (as in SetUpSPECIES.sh / SetUpFSNHP.sh)"
 opts_AddMandatory '--scale-factor' 'ScaleFactor' 'number' "brain scale factor (BrainScaleFactor in SetUpSPECIES.sh), as used for the sessions"
-opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "high-myelin white-surface correction: NONE (default), AUTO (recommended species factor HighMyelinFactor of SetUpFSNHP.sh) or a factor" "NONE"
+opts_AddOptional '--high-myelin' 'HighMyelin' 'factor' "high-myelin white-surface correction (FS7+ only, ignored under FS6): NONE (default), AUTO (recommended species factor HighMyelinFactor of SetUpFSNHP.sh) or a factor" "NONE"
 opts_AddOptional '--use-T2w' 'UseT2wString' 'boolean' "use the T2w for the pial refinement (default TRUE)" "TRUE"
-opts_AddOptional '--long-gwstats' 'LongGWStats' 'CROSS|BASE|LONG' "gray/white statistics (surf/autodet.gw.stats.?h.dat) for the white/pial of the timepoints: CROSS (default) the timepoint's cross-sectional ones (each scan's contrast; for protocol/scanner changes and harmonized studies), BASE the template's (same thresholds for all timepoints; same protocol), LONG FreeSurfer's (re-estimated around ?h.orig = the template white, which overestimates gray_mean and thins the cortex)" "CROSS"
+opts_AddOptional '--long-gwstats' 'LongGWStats' 'CROSS|BASE|LONG' "FS7+ only (ignored under FS6, whose mris_make_surfaces writes no autodet.gw.stats). Gray/white statistics (surf/autodet.gw.stats.?h.dat) for the white/pial of the timepoints: CROSS (default) the timepoint's cross-sectional ones (each scan's contrast; for protocol/scanner changes and harmonized studies), BASE the template's (same thresholds for all timepoints; same protocol), LONG FreeSurfer's (re-estimated around ?h.orig = the template white, which overestimates gray_mean and thins the cortex)" "CROSS"
 opts_AddOptional '--start-stage' 'StartStage' 'stage' "TEMPLATE (default), TEMPLATEPIAL (resume the template at its pial), TIMEPOINTS or NATIVE" "TEMPLATE"
 opts_AddOptional '--end-stage' 'EndStage' 'stage' "TEMPLATE, TIMEPOINTS or NATIVE (default)" "NATIVE"
 
@@ -64,9 +68,25 @@ opts_ShowValues
 UseT2w=$(opts_StringToBool "$UseT2wString")
 
 validate_freesurfer_version
-if [[ ${freesurfer_primary_version} -lt 7 ]]; then
-    log_Err_Abort "LongitudinalFreeSurferPipelineNHP.sh needs FreeSurfer 7 or later (found ${freesurfer_version})"
+if [[ ${freesurfer_primary_version} -lt 6 ]]; then
+    log_Err_Abort "LongitudinalFreeSurferPipelineNHP.sh needs FreeSurfer 6 or later (found ${freesurfer_version})"
 fi
+# Same version split as FreeSurferPipelineNHP.sh. FS6 has neither mris_autodet_gwstats nor mris_place_surface,
+# so the gray/white statistics and the T2 pial refinement go through mris_make_surfaces (-white, -T2pial) and
+# conf2hiresNHP instead. - TH 2026
+use_fs6=0
+RECONALL_NHP=recon-all.v7.NHP
+if [[ ${freesurfer_primary_version} -eq 6 ]]; then
+    use_fs6=1
+    RECONALL_NHP=recon-all.v6.hiresNHP
+    # longmc is not in the FS6 distribution at all; recon-all.v6.hiresNHP and conf2hiresNHP are ours
+    if [[ -z "$(which $RECONALL_NHP || true)" || -z "$(which conf2hiresNHP || true)" || -z "$(which longmc || true)" ]]; then
+        export PATH="${HCPPIPEDIR}/FreeSurfer/custom:${PATH}"
+        log_Warn "recon-all.v6.hiresNHP, conf2hiresNHP or longmc not on the PATH;"
+        log_Warn "added ${HCPPIPEDIR}/FreeSurfer/custom to the beginning of the PATH."
+    fi
+fi
+log_Msg "NHP recon-all: ${RECONALL_NHP} (FreeSurfer ${freesurfer_version})"
 export FS_V8_XOPTS=0
 PipelineScripts=${HCPPIPEDIR_FS}
 ScaleSuffixLong=_scaled   # suffix RescaleVolumeAndSurfaceNHP.sh leaves the scaled subject under
@@ -76,6 +96,10 @@ source "$HCPPIPEDIR"/FreeSurfer/custom/SetUpFSNHP.sh "$Species" 0 0 "$ScaleFacto
 set -u
 
 if [[ "$HighMyelin" == "AUTO" ]]; then HighMyelin="${HighMyelinFactor:-NONE}"; fi
+if ((use_fs6)) && [[ -n "$HighMyelin" && "$HighMyelin" != "NONE" ]]; then
+    log_Warn "--high-myelin is FS7 only (FS6 conf2hiresNHP has no high-myelin support); ignoring"
+    HighMyelin=NONE
+fi
 high_myelin_args=()
 if [[ -n "$HighMyelin" && "$HighMyelin" != "NONE" ]]; then
     high_myelin_args=(-high-myelin "$HighMyelin")
@@ -92,6 +116,10 @@ LF="$LongDIR/LongitudinalFreeSurferPipelineNHP.log"
 
 base_from_pial=0
 case "$LongGWStats" in CROSS|BASE|LONG) ;; *) log_Err_Abort "unknown --long-gwstats $LongGWStats" ;; esac
+# FS6 places the white surface with mris_make_surfaces, which has no surf/autodet.gw.stats.?h.dat to choose
+if ((use_fs6)) && [[ "$LongGWStats" != CROSS ]]; then
+    log_Warn "--long-gwstats=$LongGWStats is FS7 only (FS6 mris_make_surfaces writes no autodet.gw.stats); ignoring"
+fi
 case "$StartStage" in TEMPLATE) start_stage=0 ;; TEMPLATEPIAL) start_stage=0; base_from_pial=1 ;; TIMEPOINTS) start_stage=1 ;; NATIVE) start_stage=2 ;; *) log_Err_Abort "unknown --start-stage $StartStage" ;; esac
 case "$EndStage" in TEMPLATE) end_stage=0 ;; TIMEPOINTS) end_stage=1 ;; NATIVE) end_stage=2 ;; *) log_Err_Abort "unknown --end-stage $EndStage" ;; esac
 
@@ -102,29 +130,67 @@ run() {
     [ $rc = 0 ] || log_Err_Abort "failed (rc=$rc): $*"
 }
 
-# expert options for recon-all (same species settings as FreeSurferPipelineNHP.sh, FS7)
+# expert options for recon-all (same species settings as FreeSurferPipelineNHP.sh)
 XOPTS="$LongDIR/$TemplateID.expert.opts"
 rm -f "$XOPTS"
-for cmd in mri_normalize mri_segment mri_fill mris_inflate1 mris_inflate2 mris_smooth mris_register; do
+# FS6 places the surfaces with mris_make_surfaces, FS7 with mris_place_surface (no expert entry of its own)
+xcmds=(mri_normalize mri_segment mri_fill mris_inflate1 mris_inflate2 mris_smooth mris_register)
+((use_fs6)) && xcmds+=(mris_make_surfaces bbregister)
+for cmd in "${xcmds[@]}"; do
     cmd_args=${cmd}_args
     if [[ -n "${!cmd_args:-}" ]]; then echo "$cmd ${!cmd_args}" >> "$XOPTS"; fi
 done
-[[ -n "${FS7_BBRArgs:-}" && -z "${bbregister_args:-}" ]] && echo "bbregister ${FS7_BBRArgs}" >> "$XOPTS"
+if ((use_fs6)); then
+    # conf2hiresNHP settings of SetUpFSNHP.sh, exactly as FreeSurferPipelineNHP.sh assembles them
+    c2hxopts=""
+    [[ -n "${T1normSigma:-}" ]]               && c2hxopts+=" --t1norm-sigma ${T1normSigma}"
+    [[ -n "${T2normSigma:-}" ]]               && c2hxopts+=" --t2norm-sigma ${T2normSigma}"
+    [[ -n "${VariableSigma:-}" ]]             && c2hxopts+=" --variablesigma ${VariableSigma}"
+    [[ -n "${PialSigma:-}" ]]                 && c2hxopts+=" --psigma ${PialSigma}"
+    [[ -n "${WhiteSigma:-}" ]]                && c2hxopts+=" --wsigma ${WhiteSigma}"
+    [[ -n "${SmoothNiter:-}" ]]               && c2hxopts+=" --smooth ${SmoothNiter}"
+    [[ -n "${NSigmaAbove:-}" ]]               && c2hxopts+=" --nsigma_above ${NSigmaAbove}"
+    [[ -n "${NSigmaBelow:-}" ]]               && c2hxopts+=" --nsigma_below ${NSigmaBelow}"
+    [[ -n "${WMProjAbs:-}" ]]                 && c2hxopts+=" --wm-proj-abs ${WMProjAbs}"
+    [[ -n "${WMSeg_wlo:-}" ]]                 && c2hxopts+=" --wlo ${WMSeg_wlo}"
+    [[ -n "${WMSeg_ghi:-}" ]]                 && c2hxopts+=" --ghi ${WMSeg_ghi}"
+    [[ -n "${MIN_GRAY_AT_WHITE_BORDER:-}" ]]  && c2hxopts+=" --min_gray_at_white_border ${MIN_GRAY_AT_WHITE_BORDER}"
+    [[ -n "${MAX_GRAY_AT_CSF_BORDER:-}" ]]    && c2hxopts+=" --max_gray_at_csf_border ${MAX_GRAY_AT_CSF_BORDER}"
+    [[ -n "${MIN_GRAY_AT_CSF_BORDER:-}" ]]    && c2hxopts+=" --min_gray_at_csf_border ${MIN_GRAY_AT_CSF_BORDER}"
+    [[ -n "${MAX_GRAY:-}" ]]                  && c2hxopts+=" --max_gray ${MAX_GRAY}"
+    [[ -n "${MAX_CSF:-}" ]]                   && c2hxopts+=" --max_csf ${MAX_CSF}"
+    [[ -n "${SmoothNiterPial:-}" ]]           && c2hxopts+=" --smoothpial ${SmoothNiterPial}"
+    [[ -n "${MaxThickness:-}" ]]              && c2hxopts+=" --max ${MaxThickness}"
+    [[ "${CopyBiasFromConf:-}" == "TRUE" ]]   && c2hxopts+=" --copy-bias-from-conf"
+    if [[ -n "$c2hxopts" ]]; then
+        log_Msg "conf2hiresNHP expert opts:$c2hxopts"
+        echo "conf2hiresNHP $c2hxopts" >> "$XOPTS"
+    fi
+else
+    [[ -n "${FS7_BBRArgs:-}" && -z "${bbregister_args:-}" ]] && echo "bbregister ${FS7_BBRArgs}" >> "$XOPTS"
+fi
 touch "$XOPTS"
-RA=(recon-all.v7.NHP -sd "$LongDIR" -hires -expert "$XOPTS" -xopts-overwrite)
-[[ -n "${FS7_MaxThickness:-}" ]] && RA+=(-max-thickness "$FS7_MaxThickness")
+RA=("$RECONALL_NHP" -sd "$LongDIR" -expert "$XOPTS" -xopts-overwrite)
+if ((! use_fs6)); then
+    RA+=(-hires)                                              # FS6 reaches the hires input through -conf2hires
+    [[ -n "${FS7_MaxThickness:-}" ]] && RA+=(-max-thickness "$FS7_MaxThickness")
+fi
 if [[ -n "${GCSdir:-}" && -n "${GCS:-}" ]]; then RA_GCS=(-gcs-dir "$GCSdir" -gcs "$GCS"); else RA_GCS=(); fi
 
 # ---- timepoints: the scaled cross-sectional FS7 subjects ----------------------------------------------------------
 TPargs=()
 for s in "${Sessions[@]}"; do
     cross="$StudyFolder/$s/T1w/${s}_scaled"
-    [ -d "$cross" ] || log_Err_Abort "$cross not found (run FreeSurferPipelineNHP.sh with FS7 for $s first)"
+    [ -d "$cross" ] || log_Err_Abort "$cross not found (run FreeSurferPipelineNHP.sh for $s first, with the same FreeSurfer major version)"
     for f in mri/norm.mgz mri/orig.mgz mri/brainmask.mgz mri/wm.mgz surf/lh.white surf/rh.white; do
         [ -e "$cross/$f" ] || log_Err_Abort "missing $cross/$f"
     done
     stamp=$(cat "$cross"/scripts/build-stamp.txt 2>/dev/null || true)
-    [[ "$stamp" =~ -[7-9]\.[0-9]+\.[0-9]+ ]] || log_Err_Abort "$s was not processed with FreeSurfer 7+ ($stamp); re-run it cross-sectionally with FS7"
+    if ((use_fs6)); then
+        [[ "$stamp" =~ -6\.[0-9]+\.[0-9]+ ]] || log_Err_Abort "$s was not processed with FreeSurfer 6 ($stamp); the longitudinal run must use the same major version as the cross-sectional one"
+    else
+        [[ "$stamp" =~ -[7-9]\.[0-9]+\.[0-9]+ ]] || log_Err_Abort "$s was not processed with FreeSurfer 7+ ($stamp); re-run it cross-sectionally with FS7"
+    fi
     ln -sfn "$cross" "$LongDIR/$s"
     TPargs+=(-tp "$s")
 done
@@ -170,10 +236,17 @@ if (( start_stage <= 0 && end_stage >= 0 )); then
         transfer_wm255 "$BaseDIR" "$LongDIR/$s/mri/wm.mgz" "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta"
     done
 
-    run "${RB[@]}" -fill -tessellate -smooth1 -inflate1 -qsphere -fix -autodetgwstats
-    species_gwstats "$TemplateID"
-    run "${RB[@]}" "${high_myelin_args[@]}" -white-preaparc -cortex-label -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
-        -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${RA_GCS[@]}"
+    if ((use_fs6)); then
+        # FS6 mris_make_surfaces does white in the single -white step and writes no autodet.gw.stats
+        run "${RB[@]}" -fill -tessellate -smooth1 -inflate1 -qsphere -fix
+        run "${RB[@]}" -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
+            -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${RA_GCS[@]}"
+    else
+        run "${RB[@]}" -fill -tessellate -smooth1 -inflate1 -qsphere -fix -autodetgwstats
+        species_gwstats "$TemplateID"
+        run "${RB[@]}" "${high_myelin_args[@]}" -white-preaparc -cortex-label -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
+            -avgcurvtifpath "$GCAdir" -avgcurvtif "$AvgCurvTif" -jacobian_white -cortparc "${RA_GCS[@]}"
+    fi
 
   fi   # ! base_from_pial
     # T2 for the pial refinement: mean of the timepoint T2 (normalized, masked) in the template space.
@@ -195,6 +268,15 @@ if (( start_stage <= 0 && end_stage >= 0 )); then
             base_t2=1
         fi
     fi
+    if ((use_fs6)); then
+        # recon-all.v6.hiresNHP has no "do not use T2 or FLAIR when creating the longitudinal base image"
+        # guard (recon-all.v7.NHP does), and its -T2pial block skips its own registration/normalization
+        # when mri/T2.mgz already exists - which is exactly the mean T2 we just put in the template space.
+        # -conf2hires is not supported for the base in FS6, as in LongitudinalFreeSurferPipeline.sh. - TH 2026
+        base_pial=(-pial)
+        ((base_t2)) && base_pial+=(-T2pial)
+        run "${RB[@]}" "${base_pial[@]}"
+    else
     run "${RB[@]}" -pial
     if ((base_t2)); then
         pushd "$BaseDIR"/mri > /dev/null
@@ -211,6 +293,7 @@ if (( start_stage <= 0 && end_stage >= 0 )); then
         done
         popd > /dev/null
     fi
+    fi   # use_fs6
     run "${RB[@]}" -cortribbon
     # the timepoints (rca-long-tp-init) start from the base aseg.mgz, which the NHP stream does not make;
     # use aseg.auto.mgz as RescaleVolumeAndSurfaceNHP.sh does for cross-sectional subjects
@@ -242,6 +325,10 @@ if (( start_stage <= 1 && end_stage >= 1 )); then
         run "$PipelineScripts"/SubcortSegmentNHP.sh "$LongDIR" "$L" "$t1w_any" NONE "$real2fs" ${mri_segment_args:-}
         transfer_wm255 "$LD" "$LongDIR/$s/mri/wm.mgz" "$BaseDIR/mri/transforms/${s}_to_${TemplateID}.lta"
 
+        if ((use_fs6)); then
+            run "${RL[@]}" -fill
+            run "${RL[@]}" -white -smooth2 -inflate2 -curvHK -sphere -surfreg -jacobian_white -cortparc "${RA_GCS[@]}"
+        else
         run "${RL[@]}" -fill -autodetgwstats
         case "$LongGWStats" in
             LONG)  species_gwstats "$L" ;;
@@ -251,6 +338,7 @@ if (( start_stage <= 1 && end_stage >= 1 )); then
         log_Msg "gray/white statistics of $L: $LongGWStats"
         run "${RL[@]}" "${high_myelin_args[@]}" -white-preaparc -cortex-label -white -smooth2 -inflate2 -curvHK -sphere -surfreg \
             -jacobian_white -cortparc "${RA_GCS[@]}"
+        fi
 
         pialflags=(-cortribbon -pial)
         if ((UseT2w)) && [[ -e "$LongDIR/$s/mri/orig/T2raw.mgz" && -e "$LongDIR/$s/mri/transforms/T2raw.lta" ]]; then
@@ -265,6 +353,10 @@ if (( start_stage <= 1 && end_stage >= 1 )); then
             popd > /dev/null
             pialflags+=(-T2pial)
         fi
+        # FS6 places the hires white/pial with conf2hiresNHP (-conf2hires), which also takes over the
+        # T2 refinement from recon-all's own -T2pial block; this is the cross-sectional FS6 route and the
+        # one LongitudinalFreeSurferPipeline.sh uses for the timepoints.
+        ((use_fs6)) && pialflags+=(-conf2hires)
         run "${RL[@]}" "${pialflags[@]}"
         log_Msg "Timepoint $L done"
     done
